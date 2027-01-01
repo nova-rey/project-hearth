@@ -1,3 +1,3 @@
 # Third-party notices
 
-No third-party source code or game assets are vendored. Python build tooling and CI actions are external dependencies; their exact pins and licenses require audit before M0 gate. Candidate mod documentation is linked in docs/UPSTREAM_AUDIT.md, not bundled.
+No third-party source code or game assets are vendored. The locked runtime includes [Psycopg 3](https://github.com/psycopg/psycopg) (LGPL-3.0-or-later) and its binary package with bundled native libraries; consult its upstream licenses and binary distribution notices before redistribution. `typing-extensions` and platform-specific `tzdata` are transitive dependencies. CI uses GitHub Actions and the official PostgreSQL image. Exact build tool and CI action hashes, transitive binary notices, and redistribution terms require fuller audit before the M0 gate. Candidate mod documentation is linked in docs/UPSTREAM_AUDIT.md, not bundled.
