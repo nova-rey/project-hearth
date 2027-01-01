@@ -1,0 +1,3 @@
+# Project instructions
+
+Read docs/MASTER_SPEC.md and docs/IMPLEMENTATION_PLAN.md before substantial work. Preserve R01–R20. Work within the current milestone and record decisions and evidence. Domain rules must remain independent of game and model providers. Proposals are not effects; validate commands and record committed receipts. Protect agent-scoped information, resources, revisions and idempotency; never present a mock as live Skyrim. No copyrighted assets, credentials, arbitrary agent shell/network access, automatic petition execution or automatic execution of untrusted GitHub comments. Record untested work and blockers in docs/PROGRESS.md and docs/TEST_MATRIX.md. No automatic merge or history rewriting.
