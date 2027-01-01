@@ -4,6 +4,8 @@
 
 Verification command: `PYTHONPATH=src python3 -m unittest discover -s tests -v` and `PYTHONPATH=src python3 -m hearth.cli`. Both passed locally: five tests and the demo on Python 3.12.3. CI configuration exists but has not run remotely.
 
-Blockers: GitHub CLI authentication check hangs; connector identifies nova-rey but exposes no repository-creation tool. Browser host unavailable. Game runtime, GPU and live tests unavailable. A durable GitHub comment watcher has not been created or verified.
+Update 2027-01-01: public repository created at https://github.com/nova-rey/project-hearth. The initial CPU smoke workflow passed. An hourly user-systemd timer on the local host polls issue, pull-request review and commit comments and records new or updated comments under ~/.local/share/project-hearth-watch/. Its first scheduled-service invocation succeeded. It is read-only: it does not notify, dispatch Codex, or execute instructions, and runs only while the host and user service are available. Comment authorship must be verified before taking instructions.
+
+Blockers: automatic comment-to-Codex dispatch is not established; game runtime, GPU and live tests unavailable.
 
 Next: establish authorized remote and mailbox; lock toolchain; implement PostgreSQL migrations and first transactional persisted vertical slice with true crash and concurrency tests. Complete M0 and M1 gate, then await review.
