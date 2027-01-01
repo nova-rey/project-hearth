@@ -53,9 +53,8 @@ class TwoDayTests(unittest.TestCase):
         reopened = json.loads(self.cli('--operation', 'export', '--run', 'first').stdout)
         reopened.pop('run_id')
         self.assertEqual(reopened, a)
-        blocked = self.cli('--operation', 'step', '--run', 'first', '--minutes', '60', check=False)
-        self.assertNotEqual(blocked.returncode, 0)
-        self.assertIn('clock is paused', blocked.stderr)
+        blocked = self.cli('--operation', 'step', '--run', 'first', '--minutes', '60', '--step-id', 'blocked', '--expected-revision', str(a['revision']), check=False)
+        self.assertEqual(json.loads(blocked.stdout)['reason'], 'clock paused')
         self.assertEqual(json.loads(self.cli('--operation', 'inspect', '--run', 'first').stdout)['state'], a['state'])
 
     def test_init_resume_step_survives_separate_processes(self):
@@ -63,7 +62,10 @@ class TwoDayTests(unittest.TestCase):
         initial = json.loads(self.cli('--operation', 'inspect', '--run', 'fresh').stdout)
         self.assertTrue(initial['state']['paused'])
         self.cli('--operation', 'resume', '--run', 'fresh')
-        self.cli('--operation', 'step', '--run', 'fresh', '--minutes', '60')
+        step = json.loads(self.cli('--operation', 'step', '--run', 'fresh', '--minutes', '60', '--step-id', 'step-1', '--expected-revision', '1').stdout)
+        self.assertEqual(step['status'], 'succeeded')
+        duplicate = json.loads(self.cli('--operation', 'step', '--run', 'fresh', '--minutes', '60', '--step-id', 'step-1', '--expected-revision', '1').stdout)
+        self.assertEqual(step, duplicate)
         self.cli('--operation', 'pause', '--run', 'fresh')
         resumed = json.loads(self.cli('--operation', 'inspect', '--run', 'fresh').stdout)
         self.assertEqual(resumed['state']['minute'], 420)

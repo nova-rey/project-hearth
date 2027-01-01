@@ -22,7 +22,8 @@ class PostgresStore:
         """Verify immutable migration checksums and upgrade under one transaction."""
         manifest = ((1, '001_initial.sql', '525d52ead172275cb68e5197ce4c719e301a2e21ee1415ccc087967fa1c54060'),
                     (2, '002_timed_work.sql', 'e66f0d4022851e1024ae044f00bf8316e6cd001b447505126067c6570a9292e2'),
-                    (3, '003_scenario_provenance.sql', '98524b10ac122a72d811799078bd05840efc3996b19237f0f58ea07471e94779'))
+                    (3, '003_scenario_provenance.sql', '98524b10ac122a72d811799078bd05840efc3996b19237f0f58ea07471e94779'),
+                    (4, '004_clock_steps.sql', 'a7ee07b70973eb2f107deb3e639b9be0a25a2f63c86039d525a94aa022fd70fb'))
         migration_sql = []
         for version, name, expected in manifest:
             content = files('hearth').joinpath('migrations', name).read_bytes()
@@ -161,6 +162,7 @@ class PostgresStore:
                 raise RuntimeError('scenario snapshot checksum mismatch')
             events = [r[0] for r in conn.execute('SELECT event FROM events WHERE run_id = %s ORDER BY sequence', (run_id,))]
             receipts = [r[0] for r in conn.execute('SELECT receipt FROM receipts WHERE run_id = %s ORDER BY command_id', (run_id,))]
+            clock_receipts = [r[0] for r in conn.execute('SELECT receipt FROM clock_steps WHERE run_id = %s ORDER BY step_id', (run_id,))]
             jobs = [dict(zip(('job_id', 'status', 'reason', 'location', 'due_minute', 'quantity'), r))
                     for r in conn.execute('SELECT job_id,status,reason,location,due_minute,quantity FROM work_jobs WHERE run_id = %s ORDER BY job_id', (run_id,))]
             for job in jobs:
@@ -169,7 +171,7 @@ class PostgresStore:
                      for r in conn.execute('SELECT location,authorized_actor,available FROM work_sites WHERE run_id = %s ORDER BY location', (run_id,))]
             provenance = dict(zip(('scenario_id', 'version', 'seed', 'canonical_json', 'sha256'), scenario)) if scenario else None
             return {'run_id': run_id, 'state': run[0], 'revision': run[1], 'scenario': provenance,
-                    'events': events, 'receipts': receipts, 'work_jobs': jobs, 'work_sites': sites}
+                    'events': events, 'receipts': receipts, 'clock_receipts': clock_receipts, 'work_jobs': jobs, 'work_sites': sites}
 
     def history(self, run_id: str) -> list[dict]:
         _text(run_id, 'run ID')
@@ -187,6 +189,8 @@ class PostgresStore:
                 if json.dumps(existing[0], sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
                     raise ValueError('command ID reused with different payload')
                 return Receipt(**existing[1])
+            if conn.execute('SELECT 1 FROM clock_steps WHERE run_id = %s AND step_id = %s', (run_id, command.id)).fetchone():
+                raise ValueError('command ID reused for a clock step')
             if conn.execute('SELECT 1 FROM work_jobs WHERE run_id = %s AND job_id = %s',
                             (run_id, command.id)).fetchone():
                 raise ValueError('command ID reused for a work job')
@@ -248,6 +252,8 @@ class PostgresStore:
                 return self._work_receipt(request.id, old[1], old[2], old[3], old[4])
             if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, request.id)).fetchone():
                 raise ValueError('work ID reused for a command')
+            if conn.execute('SELECT 1 FROM clock_steps WHERE run_id = %s AND step_id = %s', (run_id, request.id)).fetchone():
+                raise ValueError('work ID reused for a clock step')
             site = conn.execute('SELECT authorized_actor, available FROM work_sites WHERE run_id = %s AND location = %s',
                                 (run_id, world.agent.location)).fetchone()
             reason = ''
@@ -314,26 +320,69 @@ class PostgresStore:
                 return self._work_receipt(job_id, 'cancelled', 'operator cancelled', row[2], row[4])
             return self._work_receipt(job_id, row[0], row[1], row[2], row[4])
 
+    def _advance_locked(self, conn, run_id: str, world: World, minutes: int, step_id: str | None = None) -> None:
+        if world.paused:
+            raise ValueError('clock is paused')
+        end = world.minute + minutes
+        if end > MAX_CLOCK:
+            raise ValueError('clock overflow')
+        due = conn.execute("SELECT job_id, due_minute, quantity, location FROM work_jobs WHERE run_id = %s AND status = 'pending' AND due_minute <= %s ORDER BY due_minute, job_id", (run_id, end)).fetchall()
+        for job_id, at, quantity, location in due:
+            if at > world.minute:
+                world.advance(at - world.minute)
+            world.agent.food += quantity
+            self._event(world, 'work_completed', job_id, location=location, quantity=quantity)
+            conn.execute("UPDATE work_jobs SET status = 'completed' WHERE run_id = %s AND job_id = %s", (run_id, job_id))
+        if end > world.minute:
+            world.advance(end - world.minute)
+        if step_id is not None:
+            for event in world.events:
+                event['clock_step_id'] = step_id
+        self._save(conn, run_id, world)
+
     def advance(self, run_id: str, minutes: int) -> None:
+        """Legacy unkeyed operator step. Do not retry after unknown outcome."""
         _text(run_id, 'run ID')
         if type(minutes) is not int or not 0 < minutes <= 1440:
             raise ValueError('invalid minutes')
         with psycopg.connect(self.dsn) as conn:
             world = self._load_locked(conn, run_id)
-            if type(minutes) is not int or not 0 < minutes <= 1440:
-                raise ValueError('minutes must be an integer between 1 and 1440')
-            if world.paused:
-                raise ValueError('clock is paused')
-            end = world.minute + minutes
-            if end > 2**63 - 1:
-                raise ValueError('clock overflow')
-            due = conn.execute("SELECT job_id, due_minute, quantity, location FROM work_jobs WHERE run_id = %s AND status = 'pending' AND due_minute <= %s ORDER BY due_minute, job_id", (run_id, end)).fetchall()
-            for job_id, at, quantity, location in due:
-                if at > world.minute:
-                    world.advance(at - world.minute)
-                world.agent.food += quantity
-                self._event(world, 'work_completed', job_id, location=location, quantity=quantity)
-                conn.execute("UPDATE work_jobs SET status = 'completed' WHERE run_id = %s AND job_id = %s", (run_id, job_id))
-            if end > world.minute:
-                world.advance(end - world.minute)
-            self._save(conn, run_id, world)
+            self._advance_locked(conn, run_id, world, minutes)
+
+    def advance_once(self, run_id: str, step_id: str, expected_revision: int, minutes: int) -> dict:
+        """Commit one uniquely keyed game-time step and its receipt atomically."""
+        _text(run_id, 'run ID')
+        _text(step_id, 'clock step ID')
+        if type(minutes) is not int or not 0 < minutes <= 1440:
+            raise ValueError('invalid minutes')
+        if type(expected_revision) is not int or not 0 <= expected_revision <= MAX_CLOCK:
+            raise ValueError('invalid revision')
+        request = {'expected_revision': expected_revision, 'minutes': minutes}
+        with psycopg.connect(self.dsn) as conn:
+            world = self._load_locked(conn, run_id)
+            old = conn.execute('SELECT request, receipt FROM clock_steps WHERE run_id = %s AND step_id = %s',
+                               (run_id, step_id)).fetchone()
+            if old:
+                if old[0] != request:
+                    raise ValueError('clock step ID reused with different payload')
+                return old[1]
+            if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, step_id)).fetchone():
+                raise ValueError('clock step ID reused for a command')
+            if conn.execute('SELECT 1 FROM work_jobs WHERE run_id = %s AND job_id = %s', (run_id, step_id)).fetchone():
+                raise ValueError('clock step ID reused for a work job')
+            reason = ''
+            if expected_revision != world.revision:
+                reason = 'stale revision'
+            elif world.paused:
+                reason = 'clock paused'
+            elif world.minute + minutes > MAX_CLOCK:
+                reason = 'clock overflow'
+            before = {'minute': world.minute, 'agent': asdict(world.agent)}
+            if not reason:
+                self._advance_locked(conn, run_id, world, minutes, step_id)
+            after = {'minute': world.minute, 'agent': asdict(world.agent)}
+            receipt = {'step_id': step_id, 'status': 'rejected' if reason else 'succeeded',
+                       'reason': reason, 'revision': world.revision,
+                       'effects': {} if reason else {'before': before, 'after': after}}
+            conn.execute('INSERT INTO clock_steps VALUES (%s,%s,%s,%s)', (run_id, step_id, Jsonb(request), Jsonb(receipt)))
+            return receipt

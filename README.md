@@ -26,8 +26,8 @@ uv run --frozen python -m hearth.cli --operation inspect --run experiment-1
 uv run --frozen python -m hearth.cli --operation export --run experiment-1
 uv run --frozen python -m hearth.cli --operation init --run experiment-2 --scenario scenarios/single_agent.json
 uv run --frozen python -m hearth.cli --operation resume --run experiment-2
-uv run --frozen python -m hearth.cli --operation step --run experiment-2 --minutes 60
+uv run --frozen python -m hearth.cli --operation step --run experiment-2 --minutes 60 --step-id first-step --expected-revision 1
 uv run --frozen python -m hearth.cli --operation pause --run experiment-2
 ```
 
-The fixed two-day policy is scripted, not autonomous. It leaves the run paused and exports operator-visible state, ordered events, receipts, work jobs and provenance. Scenario rules define the finite work source and the game-time need interval. The command creates a new run and cannot yet resume the policy after a crash; inspect the existing run instead of blindly rerunning it. Operator `step` is not idempotently keyed and must not be retried after an uncertain outcome. These limits prevent claiming the M1 recovery gate.
+The fixed two-day policy is scripted, not autonomous. It leaves the run paused and exports operator-visible state, ordered events, receipts, work jobs and provenance. Scenario rules define the finite work source and the game-time need interval. The command creates a new run and cannot yet resume the policy after a crash; inspect the existing run instead of blindly rerunning it. Operator `step` requires a stable `--step-id` and the originally observed revision. Repeating the same ID and payload returns the original receipt; a changed payload is rejected. The lower-level legacy unkeyed `advance` method remains and must not be retried after an uncertain outcome. These limits prevent claiming the M1 recovery gate.
