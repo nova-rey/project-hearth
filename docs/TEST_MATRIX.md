@@ -2,7 +2,7 @@
 
 | ID | Evidence / state |
 | --- | --- |
-| CORE-001 | PARTIAL: in-memory initial validation only; versioned scenario/seed and normalized snapshots missing. |
+| CORE-001 | PARTIAL: versioned scenario, deterministic identity and persisted canonical snapshot/hash tested in `tests/integration/test_scenario_replay.py`; full scenario schema and multi-agent references missing. |
 | CORE-002 | PARTIAL: negative initial food rejected; currency and overflow mutations unimplemented. |
 | CORE-003 | PARTIAL: unreachable move rejected; agent privacy not implemented. |
 | CORE-004 | PARTIAL: unsupported capability rejected by code; capability versions missing. |
