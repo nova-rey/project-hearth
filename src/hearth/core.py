@@ -4,6 +4,23 @@ import json
 from typing import Literal
 
 MAX_AMOUNT = 1_000_000
+MAX_CLOCK = 2**63 - 1
+
+
+def _text(value: object, label: str, *, empty: bool = False) -> None:
+    if type(value) is not str or (not empty and not value.strip()) or len(value) > 256:
+        raise ValueError(f'invalid {label}')
+
+
+def validate_command(command: 'Command') -> None:
+    if not isinstance(command, Command):
+        raise ValueError('invalid command')
+    _text(command.id, 'command ID')
+    _text(command.actor, 'actor')
+    _text(command.capability, 'capability')
+    _text(command.target, 'target', empty=True)
+    if type(command.expected_revision) is not int or not 0 <= command.expected_revision <= MAX_CLOCK:
+        raise ValueError('invalid revision')
 
 @dataclass(frozen=True)
 class Command:
@@ -39,19 +56,43 @@ class World:
     events: list[dict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if not self.agent.id or self.agent.location not in self.locations:
-            raise ValueError("invalid actor or initial location")
-        if type(self.agent.food) is not int or not 0 <= self.agent.food <= MAX_AMOUNT:
-            raise ValueError("invalid initial food")
-        if any(target not in self.locations for edges in self.locations.values() for target in edges):
-            raise ValueError("unknown adjacent location")
-        if type(self.minute) is not int or self.minute < 0:
-            raise ValueError("invalid time")
+        if not isinstance(self.agent, Agent):
+            raise ValueError('invalid agent')
+        _text(self.agent.id, 'actor ID')
+        _text(self.agent.location, 'location')
+        if type(self.locations) is not dict or not self.locations:
+            raise ValueError('invalid locations')
+        for location, edges in self.locations.items():
+            _text(location, 'location')
+            if type(edges) is not tuple:
+                raise ValueError('invalid adjacency')
+            for target in edges:
+                _text(target, 'adjacent location')
+                if target not in self.locations:
+                    raise ValueError('unknown adjacent location')
+            if len(set(edges)) != len(edges):
+                raise ValueError('duplicate adjacent location')
+        if self.agent.location not in self.locations:
+            raise ValueError('invalid initial location')
+        for value in (self.agent.food, self.agent.hunger, self.agent.fatigue):
+            if type(value) is not int or not 0 <= value <= MAX_AMOUNT:
+                raise ValueError('invalid resources or needs')
+        if type(self.minute) is not int or not 0 <= self.minute <= MAX_CLOCK:
+            raise ValueError('invalid time')
+        if type(self.revision) is not int or not 0 <= self.revision <= MAX_CLOCK:
+            raise ValueError('invalid revision')
+        if type(self.paused) is not bool:
+            raise ValueError('invalid pause flag')
+
+    def _revision_available(self) -> None:
+        if self.revision >= MAX_CLOCK:
+            raise ValueError('revision overflow')
 
     def set_paused(self, paused: bool) -> None:
         if type(paused) is not bool:
             raise ValueError("paused must be boolean")
         if self.paused != paused:
+            self._revision_available()
             self.paused = paused
             self.revision += 1
             self.events.append({"type": "clock_paused" if paused else "clock_resumed",
@@ -62,18 +103,21 @@ class World:
             raise ValueError("minutes must be an integer between 1 and 1440")
         if self.paused:
             raise ValueError("clock is paused")
+        if self.minute + minutes > MAX_CLOCK:
+            raise ValueError('clock overflow')
+        self._revision_available()
         self.minute += minutes
         self.revision += 1
         self.events.append({"type": "clock_advanced", "minute": self.minute, "revision": self.revision})
 
     def execute(self, command: Command) -> Receipt:
-        if not isinstance(command.id, str) or not command.id:
-            raise ValueError("command ID required")
+        validate_command(command)
         prior = self.receipts.get(command.id)
         if prior:
             if json.dumps(asdict(prior[0]), sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
                 raise ValueError("command ID reused with different payload")
             return prior[1]
+        self._revision_available()
         reason = ""
         if command.actor != self.agent.id:
             reason = "unknown actor"

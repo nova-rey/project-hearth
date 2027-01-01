@@ -4,30 +4,57 @@ A single run row is the serialization boundary. This is not a game bridge,
 lease queue, or a complete M1 implementation.
 """
 from dataclasses import asdict
+import hashlib
 import json
 from importlib.resources import files
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from hearth.core import Agent, Command, Receipt, World
+from hearth.core import Agent, Command, MAX_AMOUNT, MAX_CLOCK, Receipt, World, _text, validate_command
+from hearth.work import WorkReceipt, WorkRequest
 
 class PostgresStore:
     def __init__(self, dsn: str):
         self.dsn = dsn
 
     def migrate(self) -> None:
-        """Apply the initial migration once under a transaction-scoped lock."""
-        sql = files('hearth').joinpath('migrations/001_initial.sql').read_text()
+        """Verify immutable migration checksums and upgrade under one transaction."""
+        manifest = ((1, '001_initial.sql', '525d52ead172275cb68e5197ce4c719e301a2e21ee1415ccc087967fa1c54060'),
+                    (2, '002_timed_work.sql', 'e66f0d4022851e1024ae044f00bf8316e6cd001b447505126067c6570a9292e2'))
+        migration_sql = []
+        for version, name, expected in manifest:
+            content = files('hearth').joinpath('migrations', name).read_bytes()
+            if hashlib.sha256(content).hexdigest() != expected:
+                raise RuntimeError(f'migration {version} checksum mismatch')
+            migration_sql.append(content.decode('utf-8'))
         with psycopg.connect(self.dsn) as conn:
             conn.execute('SELECT pg_advisory_xact_lock(721642901)')
             present = conn.execute("SELECT to_regclass('schema_migrations')").fetchone()[0]
-            if present is None:
-                conn.execute(sql)
-            else:
-                versions = [row[0] for row in conn.execute('SELECT version FROM schema_migrations ORDER BY version')]
+            versions = [] if present is None else [row[0] for row in conn.execute(
+                'SELECT version FROM schema_migrations ORDER BY version')]
+            if versions not in ([], [1], [1, 2]):
+                raise RuntimeError(f'unsupported schema versions: {versions}')
+            if not versions:
+                conn.execute(migration_sql[0])
+                versions = [1]
+            has_checksum = conn.execute("""SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'schema_migrations' AND column_name = 'checksum')""").fetchone()[0]
+            if not has_checksum:
                 if versions != [1]:
-                    raise RuntimeError(f'unsupported schema versions: {versions}')
+                    raise RuntimeError('unverified migration history')
+                # Legacy v1 recorded no digest. This is a one-time trust-on-upgrade baseline.
+                conn.execute('ALTER TABLE schema_migrations ADD COLUMN checksum text')
+                conn.execute('UPDATE schema_migrations SET checksum = %s WHERE version = 1', (manifest[0][2],))
+            else:
+                rows = conn.execute('SELECT version, checksum FROM schema_migrations ORDER BY version').fetchall()
+                if rows != [(v, manifest[v - 1][2]) for v in versions]:
+                    raise RuntimeError('applied migration checksum mismatch')
+            if versions == [1]:
+                conn.execute('ALTER TABLE schema_migrations ALTER COLUMN checksum DROP NOT NULL')
+                conn.execute(migration_sql[1])
+                conn.execute('UPDATE schema_migrations SET checksum = %s WHERE version = 2', (manifest[1][2],))
+            conn.execute('ALTER TABLE schema_migrations ALTER COLUMN checksum SET NOT NULL')
 
     @staticmethod
     def _snapshot(world: World) -> dict:
@@ -40,12 +67,25 @@ class PostgresStore:
                      {key: tuple(value) for key, value in state['locations'].items()},
                      minute=state['minute'], paused=state['paused'], revision=revision)
 
-    def create_run(self, run_id: str, world: World) -> None:
-        if not run_id or world.revision != 0 or world.events or world.receipts:
+    def create_run(self, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None = None) -> None:
+        _text(run_id, 'run ID')
+        if not isinstance(world, World):
+            raise ValueError('invalid world')
+        world.__post_init__()
+        if world.revision != 0 or world.events or world.receipts:
             raise ValueError('run must be new and have a non-empty ID')
+        sites = work_sites or {}
+        for location, (actor, quantity) in sites.items():
+            if location not in world.locations or actor != world.agent.id:
+                raise ValueError('invalid work site or authorized actor')
+            if type(quantity) is not int or not 0 <= quantity <= MAX_AMOUNT:
+                raise ValueError('invalid work site supply')
         with psycopg.connect(self.dsn) as conn:
             conn.execute('INSERT INTO runs (run_id, state, revision) VALUES (%s, %s, %s)',
                          (run_id, Jsonb(self._snapshot(world)), world.revision))
+            for location, (actor, quantity) in sites.items():
+                conn.execute('INSERT INTO work_sites VALUES (%s, %s, %s, %s)',
+                             (run_id, location, actor, quantity))
 
     @staticmethod
     def _load_locked(conn, run_id: str) -> World:
@@ -63,6 +103,7 @@ class PostgresStore:
                          (run_id, event['revision'], Jsonb(event)))
 
     def inspect(self, run_id: str) -> dict:
+        _text(run_id, 'run ID')
         with psycopg.connect(self.dsn) as conn:
             row = conn.execute('SELECT state, revision FROM runs WHERE run_id = %s', (run_id,)).fetchone()
             if row is None:
@@ -70,10 +111,13 @@ class PostgresStore:
             return {'state': row[0], 'revision': row[1]}
 
     def history(self, run_id: str) -> list[dict]:
+        _text(run_id, 'run ID')
         with psycopg.connect(self.dsn) as conn:
             return [row[0] for row in conn.execute('SELECT event FROM events WHERE run_id = %s ORDER BY sequence', (run_id,))]
 
     def execute(self, run_id: str, command: Command) -> Receipt:
+        _text(run_id, 'run ID')
+        validate_command(command)
         with psycopg.connect(self.dsn) as conn:
             world = self._load_locked(conn, run_id)
             existing = conn.execute('SELECT command, receipt FROM receipts WHERE run_id = %s AND command_id = %s',
@@ -82,20 +126,142 @@ class PostgresStore:
                 if json.dumps(existing[0], sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
                     raise ValueError('command ID reused with different payload')
                 return Receipt(**existing[1])
-            receipt = world.execute(command)
+            if conn.execute('SELECT 1 FROM work_jobs WHERE run_id = %s AND job_id = %s',
+                            (run_id, command.id)).fetchone():
+                raise ValueError('command ID reused for a work job')
+            if conn.execute("SELECT 1 FROM work_jobs WHERE run_id = %s AND status = 'pending'", (run_id,)).fetchone():
+                receipt = Receipt(command.id, 'rejected', 'actor busy', world.revision)
+            else:
+                receipt = world.execute(command)
             self._save(conn, run_id, world)
             conn.execute('INSERT INTO receipts (run_id, command_id, command, receipt) VALUES (%s, %s, %s, %s)',
                          (run_id, command.id, Jsonb(asdict(command)), Jsonb(asdict(receipt))))
             return receipt
 
     def set_paused(self, run_id: str, paused: bool) -> None:
+        _text(run_id, 'run ID')
+        if type(paused) is not bool:
+            raise ValueError('invalid pause flag')
         with psycopg.connect(self.dsn) as conn:
             world = self._load_locked(conn, run_id)
             world.set_paused(paused)
             self._save(conn, run_id, world)
 
-    def advance(self, run_id: str, minutes: int) -> None:
+    @staticmethod
+    def _event(world: World, kind: str, job_id: str, **details) -> None:
+        world._revision_available()
+        world.revision += 1
+        world.events.append({'type': kind, 'job_id': job_id,
+                             'minute': world.minute, 'revision': world.revision, **details})
+
+    def start_work(self, run_id: str, request: WorkRequest) -> WorkReceipt:
+        _text(run_id, 'run ID')
+        if not isinstance(request, WorkRequest):
+            raise ValueError('invalid work request')
+        _text(request.id, 'work ID')
+        _text(request.actor, 'actor')
+        if type(request.expected_revision) is not int or not 0 <= request.expected_revision <= MAX_CLOCK:
+            raise ValueError('invalid revision')
+        if type(request.duration) is not int or not 1 <= request.duration <= 1440:
+            raise ValueError('invalid duration')
+        if type(request.quantity) is not int or not 1 <= request.quantity <= MAX_AMOUNT:
+            raise ValueError('invalid quantity')
         with psycopg.connect(self.dsn) as conn:
             world = self._load_locked(conn, run_id)
-            world.advance(minutes)
+            old = conn.execute('SELECT request, status, reason, due_minute FROM work_jobs WHERE run_id = %s AND job_id = %s',
+                               (run_id, request.id)).fetchone()
+            if old:
+                if json.dumps(old[0], sort_keys=True) != json.dumps(asdict(request), sort_keys=True):
+                    raise ValueError('work ID reused with different payload')
+                return WorkReceipt(request.id, old[1], old[2], old[3])
+            if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, request.id)).fetchone():
+                raise ValueError('work ID reused for a command')
+            site = conn.execute('SELECT authorized_actor, available FROM work_sites WHERE run_id = %s AND location = %s',
+                                (run_id, world.agent.location)).fetchone()
+            reason = ''
+            if request.actor != world.agent.id:
+                reason = 'unknown actor'
+            elif type(request.expected_revision) is not int or request.expected_revision != world.revision:
+                reason = 'stale revision'
+            elif type(request.duration) is not int or not 1 <= request.duration <= 1440:
+                reason = 'invalid duration'
+            elif type(request.quantity) is not int or not 1 <= request.quantity <= MAX_AMOUNT:
+                reason = 'invalid quantity'
+            elif world.minute + request.duration > 2**63 - 1:
+                reason = 'clock overflow'
+            elif world.paused:
+                reason = 'clock paused'
+            elif conn.execute("SELECT 1 FROM work_jobs WHERE run_id = %s AND status = 'pending'", (run_id,)).fetchone():
+                reason = 'actor busy'
+            elif not site or site[0] != request.actor:
+                reason = 'work unavailable'
+            elif site[1] < request.quantity:
+                reason = 'insufficient supply'
+            elif world.agent.food + request.quantity > MAX_AMOUNT:
+                reason = 'capacity exceeded'
+            due = None if reason else world.minute + request.duration
+            status = 'rejected' if reason else 'pending'
+            location = None if reason else world.agent.location
+            if not reason:
+                conn.execute('UPDATE work_sites SET available = available - %s WHERE run_id = %s AND location = %s',
+                             (request.quantity, run_id, location))
+                self._event(world, 'work_started', request.id, location=location, quantity=request.quantity, due_minute=due)
+                self._save(conn, run_id, world)
+            conn.execute('INSERT INTO work_jobs VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+                         (run_id, request.id, Jsonb(asdict(request)), status, reason, location, due,
+                          None if reason else request.quantity))
+            return WorkReceipt(request.id, status, reason, due)
+
+    def work_receipt(self, run_id: str, job_id: str) -> WorkReceipt:
+        _text(run_id, 'run ID')
+        _text(job_id, 'work ID')
+        with psycopg.connect(self.dsn) as conn:
+            row = conn.execute('SELECT status, reason, due_minute FROM work_jobs WHERE run_id = %s AND job_id = %s',
+                               (run_id, job_id)).fetchone()
+            if row is None:
+                raise KeyError('unknown work job')
+            return WorkReceipt(job_id, *row)
+
+    def cancel_work(self, run_id: str, job_id: str) -> WorkReceipt:
+        """Operator cancellation; repeated cancellation cannot restore supply twice."""
+        _text(run_id, 'run ID')
+        _text(job_id, 'work ID')
+        with psycopg.connect(self.dsn) as conn:
+            world = self._load_locked(conn, run_id)
+            row = conn.execute('SELECT status, reason, due_minute, location, quantity FROM work_jobs WHERE run_id = %s AND job_id = %s',
+                               (run_id, job_id)).fetchone()
+            if row is None:
+                raise KeyError('unknown work job')
+            if row[0] == 'pending':
+                conn.execute('UPDATE work_sites SET available = available + %s WHERE run_id = %s AND location = %s',
+                             (row[4], run_id, row[3]))
+                conn.execute("UPDATE work_jobs SET status = 'cancelled', reason = 'operator cancelled' WHERE run_id = %s AND job_id = %s",
+                             (run_id, job_id))
+                self._event(world, 'work_cancelled', job_id, location=row[3], quantity=row[4])
+                self._save(conn, run_id, world)
+                return WorkReceipt(job_id, 'cancelled', 'operator cancelled', row[2])
+            return WorkReceipt(job_id, row[0], row[1], row[2])
+
+    def advance(self, run_id: str, minutes: int) -> None:
+        _text(run_id, 'run ID')
+        if type(minutes) is not int or not 0 < minutes <= 1440:
+            raise ValueError('invalid minutes')
+        with psycopg.connect(self.dsn) as conn:
+            world = self._load_locked(conn, run_id)
+            if type(minutes) is not int or not 0 < minutes <= 1440:
+                raise ValueError('minutes must be an integer between 1 and 1440')
+            if world.paused:
+                raise ValueError('clock is paused')
+            end = world.minute + minutes
+            if end > 2**63 - 1:
+                raise ValueError('clock overflow')
+            due = conn.execute("SELECT job_id, due_minute, quantity, location FROM work_jobs WHERE run_id = %s AND status = 'pending' AND due_minute <= %s ORDER BY due_minute, job_id", (run_id, end)).fetchall()
+            for job_id, at, quantity, location in due:
+                if at > world.minute:
+                    world.advance(at - world.minute)
+                world.agent.food += quantity
+                self._event(world, 'work_completed', job_id, location=location, quantity=quantity)
+                conn.execute("UPDATE work_jobs SET status = 'completed' WHERE run_id = %s AND job_id = %s", (run_id, job_id))
+            if end > world.minute:
+                world.advance(end - world.minute)
             self._save(conn, run_id, world)
