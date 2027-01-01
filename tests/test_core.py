@@ -1,5 +1,7 @@
 import unittest
-from hearth.core import Agent, Command, World
+from hearth.core import Agent, Command, World, MAX_CLOCK
+from hearth.postgres import PostgresStore
+from hearth.work import WorkRequest
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
@@ -37,5 +39,23 @@ class CoreTests(unittest.TestCase):
     def test_invalid_scenario(self):
         with self.assertRaises(ValueError): World(Agent("a", "home", -1), {"home": ()})
         with self.assertRaises(ValueError): World(Agent("a", "home", 1), {"home": ("missing",)})
+
+    def test_input_bounds_and_overflow_leave_state_unchanged(self):
+        with self.assertRaises(ValueError): World(Agent('a', 'home', 1, hunger=True), {'home': ()})
+        with self.assertRaises(ValueError): World(Agent('a', 'home', 1), {'home': ()}, paused=1)
+        with self.assertRaises(ValueError): self.world.execute(Command('bad', 'a', True, 'rest'))
+        with self.assertRaises(ValueError): self.world.execute(Command(' ', 'a', 0, 'rest'))
+        self.assertEqual(self.world.revision, 0)
+        boundary = World(Agent('a', 'home', 1), {'home': ()}, minute=MAX_CLOCK, paused=False)
+        with self.assertRaises(ValueError): boundary.advance(1)
+        self.assertEqual(boundary.minute, MAX_CLOCK)
+        self.assertEqual(boundary.events, [])
+
+    def test_store_rejects_malformed_inputs_before_connecting(self):
+        store = PostgresStore('host=/does/not/exist connect_timeout=1')
+        with self.assertRaises(ValueError): store.execute('run', Command('c', 'a', True, 'rest'))
+        with self.assertRaises(ValueError): store.set_paused('run', 1)
+        with self.assertRaises(ValueError): store.advance('run', True)
+        with self.assertRaises(ValueError): store.start_work('run', WorkRequest('j', 'a', 0, 0, 1))
 
 if __name__ == "__main__": unittest.main()
