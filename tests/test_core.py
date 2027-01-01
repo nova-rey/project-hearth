@@ -13,6 +13,8 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(self.world.events), 1)
         with self.assertRaises(ValueError):
             self.world.execute(Command("1", "a", 0, "move", "home"))
+        with self.assertRaises(ValueError):
+            self.world.execute(Command("1", "a", False, "move", "field"))
 
     def test_invalid_and_stale_do_not_mutate(self):
         self.assertEqual(self.world.execute(Command("1", "a", 0, "move", "unknown")).status, "rejected")

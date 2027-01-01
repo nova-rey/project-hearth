@@ -1,5 +1,6 @@
 """Small deterministic, in-memory domain prototype; no external effects."""
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+import json
 from typing import Literal
 
 MAX_AMOUNT = 1_000_000
@@ -50,7 +51,11 @@ class World:
     def set_paused(self, paused: bool) -> None:
         if type(paused) is not bool:
             raise ValueError("paused must be boolean")
-        self.paused = paused
+        if self.paused != paused:
+            self.paused = paused
+            self.revision += 1
+            self.events.append({"type": "clock_paused" if paused else "clock_resumed",
+                                "minute": self.minute, "revision": self.revision})
 
     def advance(self, minutes: int) -> None:
         if type(minutes) is not int or not 0 < minutes <= 1440:
@@ -62,11 +67,11 @@ class World:
         self.events.append({"type": "clock_advanced", "minute": self.minute, "revision": self.revision})
 
     def execute(self, command: Command) -> Receipt:
-        if not command.id:
+        if not isinstance(command.id, str) or not command.id:
             raise ValueError("command ID required")
         prior = self.receipts.get(command.id)
         if prior:
-            if prior[0] != command:
+            if json.dumps(asdict(prior[0]), sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
                 raise ValueError("command ID reused with different payload")
             return prior[1]
         reason = ""
