@@ -29,7 +29,9 @@ def run_two_days(store: PostgresStore, run_id: str, scenario: Scenario) -> dict:
         receipt = store.start_work(run_id, job)
         if receipt.status != 'pending':
             raise RuntimeError(f'work rejected: {receipt.reason}')
-        store.advance(run_id, scenario.work_duration)
+        result = store.advance_once(run_id, f'day-{day}-work-clock', store.inspect(run_id)['revision'], scenario.work_duration)
+        if result['status'] != 'succeeded':
+            raise RuntimeError(f"clock step rejected: {result['reason']}")
         if store.work_receipt(run_id, job.id).status != 'completed':
             raise RuntimeError('work did not complete')
         command(f'day-{day}-eat', 'consume')
@@ -37,6 +39,8 @@ def run_two_days(store: PostgresStore, run_id: str, scenario: Scenario) -> dict:
         command(f'day-{day}-home', 'move', home)
         remaining = 1440 - scenario.work_duration
         if remaining:
-            store.advance(run_id, remaining)
+            result = store.advance_once(run_id, f'day-{day}-idle-clock', store.inspect(run_id)['revision'], remaining)
+            if result['status'] != 'succeeded':
+                raise RuntimeError(f"clock step rejected: {result['reason']}")
     store.set_paused(run_id, True)
     return store.export_run(run_id)

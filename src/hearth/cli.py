@@ -13,6 +13,8 @@ def main() -> None:
     parser.add_argument('--scenario', help='version 1 JSON scenario file')
     parser.add_argument('--run', help='new or existing run ID')
     parser.add_argument('--minutes', type=int, help='game minutes for step')
+    parser.add_argument('--step-id', help='stable idempotency key for step')
+    parser.add_argument('--expected-revision', type=int, help='observed revision for step')
     args = parser.parse_args()
     if args.operation == 'demo':
         world = load_scenario(args.scenario).world if args.scenario else World(
@@ -50,10 +52,9 @@ def main() -> None:
             store.set_paused(args.run, args.operation == 'pause')
             result = store.inspect(args.run)
         else:
-            if args.minutes is None:
-                parser.error('--minutes is required for step')
-            store.advance(args.run, args.minutes)
-            result = store.inspect(args.run)
+            if args.minutes is None or not args.step_id or args.expected_revision is None:
+                parser.error('--minutes, --step-id and --expected-revision are required for step')
+            result = store.advance_once(args.run, args.step_id, args.expected_revision, args.minutes)
     print(json.dumps(result, sort_keys=True))
 
 if __name__ == '__main__':
