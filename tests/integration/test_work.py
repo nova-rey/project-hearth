@@ -136,7 +136,7 @@ class WorkTests(unittest.TestCase):
             store.migrate()
             self.assertEqual(store.inspect('old')['state']['agent']['food'], 4)
             with psycopg.connect(dsn) as conn:
-                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,)])
+                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,)])
         finally:
             with psycopg.connect(DSN, autocommit=True) as conn:
                 conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(legacy)))
@@ -149,7 +149,7 @@ class WorkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'migrations').mkdir()
-            for name in ('001_initial.sql', '002_timed_work.sql'):
+            for name in ('001_initial.sql', '002_timed_work.sql', '003_scenario_provenance.sql'):
                 (root / 'migrations' / name).write_bytes(files('hearth').joinpath('migrations', name).read_bytes())
             (root / 'migrations/001_initial.sql').write_text('tampered')
             with patch('hearth.postgres.files', return_value=root):
@@ -158,7 +158,7 @@ class WorkTests(unittest.TestCase):
 
     def test_unknown_migration_version_rejected(self):
         with psycopg.connect(self.dsn) as conn:
-            conn.execute("INSERT INTO schema_migrations (version, checksum) VALUES (3, 'unknown')")
+            conn.execute("INSERT INTO schema_migrations (version, checksum) VALUES (4, 'unknown')")
         with self.assertRaisesRegex(RuntimeError, 'unsupported schema versions'):
             self.store.migrate()
 
@@ -177,7 +177,7 @@ class WorkTests(unittest.TestCase):
                 a.result(timeout=10)
                 b.result(timeout=10)
             with psycopg.connect(dsn) as conn:
-                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,)])
+                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,)])
         finally:
             with psycopg.connect(DSN, autocommit=True) as conn:
                 conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(fresh)))

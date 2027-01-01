@@ -21,7 +21,8 @@ class PostgresStore:
     def migrate(self) -> None:
         """Verify immutable migration checksums and upgrade under one transaction."""
         manifest = ((1, '001_initial.sql', '525d52ead172275cb68e5197ce4c719e301a2e21ee1415ccc087967fa1c54060'),
-                    (2, '002_timed_work.sql', 'e66f0d4022851e1024ae044f00bf8316e6cd001b447505126067c6570a9292e2'))
+                    (2, '002_timed_work.sql', 'e66f0d4022851e1024ae044f00bf8316e6cd001b447505126067c6570a9292e2'),
+                    (3, '003_scenario_provenance.sql', '98524b10ac122a72d811799078bd05840efc3996b19237f0f58ea07471e94779'))
         migration_sql = []
         for version, name, expected in manifest:
             content = files('hearth').joinpath('migrations', name).read_bytes()
@@ -33,7 +34,7 @@ class PostgresStore:
             present = conn.execute("SELECT to_regclass('schema_migrations')").fetchone()[0]
             versions = [] if present is None else [row[0] for row in conn.execute(
                 'SELECT version FROM schema_migrations ORDER BY version')]
-            if versions not in ([], [1], [1, 2]):
+            if versions != list(range(1, len(versions) + 1)) or len(versions) > len(manifest):
                 raise RuntimeError(f'unsupported schema versions: {versions}')
             if not versions:
                 conn.execute(migration_sql[0])
@@ -50,10 +51,12 @@ class PostgresStore:
                 rows = conn.execute('SELECT version, checksum FROM schema_migrations ORDER BY version').fetchall()
                 if rows != [(v, manifest[v - 1][2]) for v in versions]:
                     raise RuntimeError('applied migration checksum mismatch')
-            if versions == [1]:
+            if len(versions) < len(manifest):
                 conn.execute('ALTER TABLE schema_migrations ALTER COLUMN checksum DROP NOT NULL')
-                conn.execute(migration_sql[1])
-                conn.execute('UPDATE schema_migrations SET checksum = %s WHERE version = 2', (manifest[1][2],))
+                for index in range(len(versions), len(manifest)):
+                    conn.execute(migration_sql[index])
+                    conn.execute('UPDATE schema_migrations SET checksum = %s WHERE version = %s',
+                                 (manifest[index][2], manifest[index][0]))
             conn.execute('ALTER TABLE schema_migrations ALTER COLUMN checksum SET NOT NULL')
 
     @staticmethod
@@ -67,7 +70,8 @@ class PostgresStore:
                      {key: tuple(value) for key, value in state['locations'].items()},
                      minute=state['minute'], paused=state['paused'], revision=revision)
 
-    def create_run(self, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None = None) -> None:
+    @staticmethod
+    def _insert_run(conn, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None) -> None:
         _text(run_id, 'run ID')
         if not isinstance(world, World):
             raise ValueError('invalid world')
@@ -80,12 +84,44 @@ class PostgresStore:
                 raise ValueError('invalid work site or authorized actor')
             if type(quantity) is not int or not 0 <= quantity <= MAX_AMOUNT:
                 raise ValueError('invalid work site supply')
+        conn.execute('INSERT INTO runs (run_id, state, revision) VALUES (%s, %s, %s)',
+                     (run_id, Jsonb(PostgresStore._snapshot(world)), world.revision))
+        for location, (actor, quantity) in sites.items():
+            conn.execute('INSERT INTO work_sites VALUES (%s, %s, %s, %s)',
+                         (run_id, location, actor, quantity))
+
+    def create_run(self, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None = None) -> None:
         with psycopg.connect(self.dsn) as conn:
-            conn.execute('INSERT INTO runs (run_id, state, revision) VALUES (%s, %s, %s)',
-                         (run_id, Jsonb(self._snapshot(world)), world.revision))
-            for location, (actor, quantity) in sites.items():
-                conn.execute('INSERT INTO work_sites VALUES (%s, %s, %s, %s)',
-                             (run_id, location, actor, quantity))
+            self._insert_run(conn, run_id, world, work_sites)
+
+    def create_scenario_run(self, run_id: str, scenario, work_sites: dict[str, tuple[str, int]] | None = None) -> None:
+        """Persist a verified initial scenario and world in the same transaction."""
+        from hearth.scenario import Scenario, parse_scenario
+        _text(run_id, 'run ID')
+        if not isinstance(scenario, Scenario):
+            raise ValueError('invalid scenario')
+        try:
+            verified = parse_scenario(json.loads(scenario.canonical_json))
+        except (TypeError, ValueError) as exc:
+            raise ValueError('invalid scenario snapshot') from exc
+        if verified != scenario:
+            raise ValueError('scenario snapshot and initial state differ')
+        digest = hashlib.sha256(scenario.canonical_json.encode('utf-8')).hexdigest()
+        with psycopg.connect(self.dsn) as conn:
+            self._insert_run(conn, run_id, scenario.world, work_sites)
+            conn.execute('INSERT INTO run_scenarios VALUES (%s,%s,%s,%s,%s,%s)',
+                         (run_id, scenario.scenario_id, scenario.version, scenario.seed,
+                          scenario.canonical_json, digest))
+
+    def scenario_provenance(self, run_id: str) -> dict:
+        _text(run_id, 'run ID')
+        with psycopg.connect(self.dsn) as conn:
+            row = conn.execute('SELECT scenario_id, version, seed, canonical_json, sha256 FROM run_scenarios WHERE run_id = %s', (run_id,)).fetchone()
+            if row is None:
+                raise KeyError('unknown run or no scenario provenance')
+            if hashlib.sha256(row[3].encode('utf-8')).hexdigest() != row[4]:
+                raise RuntimeError('scenario snapshot checksum mismatch')
+            return dict(zip(('scenario_id', 'version', 'seed', 'canonical_json', 'sha256'), row))
 
     @staticmethod
     def _load_locked(conn, run_id: str) -> World:

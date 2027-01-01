@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "scenario_id": "single_agent_v1",
+  "seed": 13539,
+  "clock": {"minute": 360, "paused": true},
+  "locations": {"cottage": ["field"], "field": ["cottage"]},
+  "agent": {
+    "key": "tessa",
+    "name": "Tessa",
+    "biography": "An independent grower who values security.",
+    "location": "cottage",
+    "food": 3,
+    "hunger": 1,
+    "fatigue": 0
+  }
+}
