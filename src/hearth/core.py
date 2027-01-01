@@ -36,6 +36,7 @@ class Receipt:
     status: Literal["succeeded", "rejected"]
     reason: str
     revision: int
+    effects: dict = field(default_factory=dict)
 
 @dataclass
 class Agent:
@@ -52,6 +53,7 @@ class World:
     minute: int = 0
     paused: bool = True
     revision: int = 0
+    needs_interval: int = 360
     receipts: dict[str, tuple[Command, Receipt]] = field(default_factory=dict)
     events: list[dict] = field(default_factory=list)
 
@@ -83,6 +85,8 @@ class World:
             raise ValueError('invalid revision')
         if type(self.paused) is not bool:
             raise ValueError('invalid pause flag')
+        if type(self.needs_interval) is not int or not 1 <= self.needs_interval <= MAX_CLOCK:
+            raise ValueError('invalid needs interval')
 
     def _revision_available(self) -> None:
         if self.revision >= MAX_CLOCK:
@@ -106,9 +110,18 @@ class World:
         if self.minute + minutes > MAX_CLOCK:
             raise ValueError('clock overflow')
         self._revision_available()
+        old_minute = self.minute
         self.minute += minutes
+        # Needs are evaluated at scenario-configured game-time boundaries.
+        intervals = self.minute // self.needs_interval - old_minute // self.needs_interval
+        old_hunger, old_fatigue = self.agent.hunger, self.agent.fatigue
+        self.agent.hunger = min(MAX_AMOUNT, self.agent.hunger + intervals)
+        self.agent.fatigue = min(MAX_AMOUNT, self.agent.fatigue + intervals)
         self.revision += 1
-        self.events.append({"type": "clock_advanced", "minute": self.minute, "revision": self.revision})
+        self.events.append({"type": "clock_advanced", "minute": self.minute,
+                            "revision": self.revision,
+                            "hunger_delta": self.agent.hunger - old_hunger,
+                            "fatigue_delta": self.agent.fatigue - old_fatigue})
 
     def execute(self, command: Command) -> Receipt:
         validate_command(command)
@@ -118,6 +131,7 @@ class World:
                 raise ValueError("command ID reused with different payload")
             return prior[1]
         self._revision_available()
+        before = asdict(self.agent)
         reason = ""
         if command.actor != self.agent.id:
             reason = "unknown actor"
@@ -138,10 +152,14 @@ class World:
             self.agent.fatigue = max(0, self.agent.fatigue - 1)
         else:
             reason = "unsupported capability"
+        effects = {}
         if not reason:
+            after = asdict(self.agent)
+            effects = {key: {'before': before[key], 'after': after[key]}
+                       for key in before if before[key] != after[key]}
             self.revision += 1
             self.events.append({"type": command.capability, "command_id": command.id,
-                                "minute": self.minute, "revision": self.revision})
-        receipt = Receipt(command.id, "rejected" if reason else "succeeded", reason, self.revision)
+                                "minute": self.minute, "revision": self.revision, "effects": effects})
+        receipt = Receipt(command.id, "rejected" if reason else "succeeded", reason, self.revision, effects)
         self.receipts[command.id] = (command, receipt)
         return receipt

@@ -42,7 +42,9 @@ class WorkTests(unittest.TestCase):
 
     def test_pending_restart_due_time_and_exactly_once(self):
         req = self.request()
-        self.assertEqual(self.store.start_work('work', req).status, 'pending')
+        accepted = self.store.start_work('work', req)
+        self.assertEqual(accepted.status, 'pending')
+        self.assertEqual(accepted.effects, {'site_available': -2, 'reserved_supply': 2})
         self.assertEqual(self.supply(), 1)
         self.assertEqual(self.store.inspect('work')['state']['agent']['food'], 1)
         reopened = PostgresStore(self.dsn)
@@ -51,6 +53,7 @@ class WorkTests(unittest.TestCase):
         reopened.advance('work', 2)
         receipt = reopened.work_receipt('work', 'job')
         self.assertEqual(receipt.status, 'completed')
+        self.assertEqual(receipt.effects, {'reserved_supply': -2, 'food': 2})
         self.assertEqual(reopened.start_work('work', req), receipt)
         self.assertEqual(reopened.inspect('work')['state']['agent']['food'], 3)
         completions = [e for e in reopened.history('work') if e['type'] == 'work_completed']

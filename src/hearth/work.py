@@ -1,5 +1,5 @@
 """Typed request and receipt for one headless finite-source work action."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 @dataclass(frozen=True)
@@ -16,3 +16,4 @@ class WorkReceipt:
     status: Literal['rejected', 'pending', 'completed', 'cancelled']
     reason: str
     due_minute: int | None
+    effects: dict = field(default_factory=dict)
