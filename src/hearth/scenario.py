@@ -1,0 +1,86 @@
+"""Strict, versioned scenario input for the single-actor headless slice."""
+from dataclasses import dataclass
+import json
+from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
+
+from hearth.core import Agent, MAX_AMOUNT, World
+
+@dataclass(frozen=True)
+class Identity:
+    id: str
+    key: str
+    name: str
+    biography: str
+
+@dataclass(frozen=True)
+class Scenario:
+    scenario_id: str
+    seed: int
+    identity: Identity
+    world: World
+
+
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'duplicate JSON key: {key}')
+        result[key] = value
+    return result
+
+
+def _keys(value, expected, label):
+    if not isinstance(value, dict) or set(value) != set(expected):
+        raise ValueError(f'invalid {label} fields')
+
+
+def _text(value, label):
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        raise ValueError(f'invalid {label}')
+    return value
+
+
+def _integer(value, label, maximum=MAX_AMOUNT):
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise ValueError(f'invalid {label}')
+    return value
+
+
+def load_scenario(path: str | Path) -> Scenario:
+    with Path(path).open(encoding='utf-8') as source:
+        data = json.load(source, object_pairs_hook=_object)
+    _keys(data, ('version', 'scenario_id', 'seed', 'clock', 'locations', 'agent'), 'scenario')
+    if type(data['version']) is not int or data['version'] != 1:
+        raise ValueError('unsupported scenario version')
+    scenario_id = _text(data['scenario_id'], 'scenario ID')
+    seed = _integer(data['seed'], 'seed', 2**63 - 1)
+    clock = data['clock']
+    _keys(clock, ('minute', 'paused'), 'clock')
+    minute = _integer(clock['minute'], 'minute', 2**63 - 1)
+    if type(clock['paused']) is not bool:
+        raise ValueError('invalid paused flag')
+    locations = data['locations']
+    if not isinstance(locations, dict) or not locations:
+        raise ValueError('locations required')
+    for key, edges in locations.items():
+        _text(key, 'location')
+        if not isinstance(edges, list) or any(not isinstance(edge, str) or edge not in locations for edge in edges):
+            raise ValueError('invalid location adjacency')
+        if len(set(edges)) != len(edges):
+            raise ValueError('duplicate adjacency')
+    agent = data['agent']
+    _keys(agent, ('key', 'name', 'biography', 'location', 'food', 'hunger', 'fatigue'), 'agent')
+    key = _text(agent['key'], 'agent key')
+    name = _text(agent['name'], 'agent name')
+    biography = _text(agent['biography'], 'biography')
+    location = _text(agent['location'], 'agent location')
+    food = _integer(agent['food'], 'food')
+    hunger = _integer(agent['hunger'], 'hunger')
+    fatigue = _integer(agent['fatigue'], 'fatigue')
+    # JSON encoding avoids ambiguities when IDs contain separators.
+    identity_name = json.dumps([scenario_id, seed, key], ensure_ascii=True, separators=(',', ':'))
+    identity = Identity(str(uuid5(NAMESPACE_URL, 'project-hearth:' + identity_name)), key, name, biography)
+    world = World(Agent(identity.id, location, food, hunger, fatigue),
+                  {key: tuple(edges) for key, edges in locations.items()}, minute=minute, paused=clock['paused'])
+    return Scenario(scenario_id, seed, identity, world)
