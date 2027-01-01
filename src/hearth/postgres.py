@@ -62,13 +62,14 @@ class PostgresStore:
     @staticmethod
     def _snapshot(world: World) -> dict:
         return {'agent': asdict(world.agent), 'locations': world.locations,
-                'minute': world.minute, 'paused': world.paused}
+                'minute': world.minute, 'paused': world.paused, 'needs_interval': world.needs_interval}
 
     @staticmethod
     def _world(state: dict, revision: int) -> World:
         return World(Agent(**state['agent']),
                      {key: tuple(value) for key, value in state['locations'].items()},
-                     minute=state['minute'], paused=state['paused'], revision=revision)
+                     minute=state['minute'], paused=state['paused'], revision=revision,
+                     needs_interval=state.get('needs_interval', 360))
 
     @staticmethod
     def _insert_run(conn, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None) -> None:
@@ -94,7 +95,7 @@ class PostgresStore:
         with psycopg.connect(self.dsn) as conn:
             self._insert_run(conn, run_id, world, work_sites)
 
-    def create_scenario_run(self, run_id: str, scenario, work_sites: dict[str, tuple[str, int]] | None = None) -> None:
+    def create_scenario_run(self, run_id: str, scenario) -> None:
         """Persist a verified initial scenario and world in the same transaction."""
         from hearth.scenario import Scenario, parse_scenario
         _text(run_id, 'run ID')
@@ -108,7 +109,8 @@ class PostgresStore:
             raise ValueError('scenario snapshot and initial state differ')
         digest = hashlib.sha256(scenario.canonical_json.encode('utf-8')).hexdigest()
         with psycopg.connect(self.dsn) as conn:
-            self._insert_run(conn, run_id, scenario.world, work_sites)
+            self._insert_run(conn, run_id, scenario.world,
+                             {scenario.work_site: (scenario.identity.id, scenario.work_supply)})
             conn.execute('INSERT INTO run_scenarios VALUES (%s,%s,%s,%s,%s,%s)',
                          (run_id, scenario.scenario_id, scenario.version, scenario.seed,
                           scenario.canonical_json, digest))
@@ -145,6 +147,29 @@ class PostgresStore:
             if row is None:
                 raise KeyError('unknown run')
             return {'state': row[0], 'revision': row[1]}
+
+    def export_run(self, run_id: str) -> dict:
+        """Read one consistent operator snapshot; not an agent-scoped facade."""
+        _text(run_id, 'run ID')
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+            run = conn.execute('SELECT state, revision FROM runs WHERE run_id = %s', (run_id,)).fetchone()
+            if run is None:
+                raise KeyError('unknown run')
+            scenario = conn.execute('SELECT scenario_id, version, seed, canonical_json, sha256 FROM run_scenarios WHERE run_id = %s', (run_id,)).fetchone()
+            if scenario and hashlib.sha256(scenario[3].encode('utf-8')).hexdigest() != scenario[4]:
+                raise RuntimeError('scenario snapshot checksum mismatch')
+            events = [r[0] for r in conn.execute('SELECT event FROM events WHERE run_id = %s ORDER BY sequence', (run_id,))]
+            receipts = [r[0] for r in conn.execute('SELECT receipt FROM receipts WHERE run_id = %s ORDER BY command_id', (run_id,))]
+            jobs = [dict(zip(('job_id', 'status', 'reason', 'location', 'due_minute', 'quantity'), r))
+                    for r in conn.execute('SELECT job_id,status,reason,location,due_minute,quantity FROM work_jobs WHERE run_id = %s ORDER BY job_id', (run_id,))]
+            for job in jobs:
+                job['effects'] = self._work_receipt(job['job_id'], job['status'], job['reason'], job['due_minute'], job['quantity']).effects
+            sites = [dict(zip(('location', 'authorized_actor', 'available'), r))
+                     for r in conn.execute('SELECT location,authorized_actor,available FROM work_sites WHERE run_id = %s ORDER BY location', (run_id,))]
+            provenance = dict(zip(('scenario_id', 'version', 'seed', 'canonical_json', 'sha256'), scenario)) if scenario else None
+            return {'run_id': run_id, 'state': run[0], 'revision': run[1], 'scenario': provenance,
+                    'events': events, 'receipts': receipts, 'work_jobs': jobs, 'work_sites': sites}
 
     def history(self, run_id: str) -> list[dict]:
         _text(run_id, 'run ID')
@@ -190,6 +215,17 @@ class PostgresStore:
         world.events.append({'type': kind, 'job_id': job_id,
                              'minute': world.minute, 'revision': world.revision, **details})
 
+    @staticmethod
+    def _work_receipt(job_id: str, status: str, reason: str, due: int | None, quantity: int | None) -> WorkReceipt:
+        effects = {}
+        if status == 'pending':
+            effects = {'site_available': -quantity, 'reserved_supply': quantity}
+        elif status == 'completed':
+            effects = {'reserved_supply': -quantity, 'food': quantity}
+        elif status == 'cancelled':
+            effects = {'reserved_supply': -quantity, 'site_available': quantity}
+        return WorkReceipt(job_id, status, reason, due, effects)
+
     def start_work(self, run_id: str, request: WorkRequest) -> WorkReceipt:
         _text(run_id, 'run ID')
         if not isinstance(request, WorkRequest):
@@ -204,12 +240,12 @@ class PostgresStore:
             raise ValueError('invalid quantity')
         with psycopg.connect(self.dsn) as conn:
             world = self._load_locked(conn, run_id)
-            old = conn.execute('SELECT request, status, reason, due_minute FROM work_jobs WHERE run_id = %s AND job_id = %s',
+            old = conn.execute('SELECT request, status, reason, due_minute, quantity FROM work_jobs WHERE run_id = %s AND job_id = %s',
                                (run_id, request.id)).fetchone()
             if old:
                 if json.dumps(old[0], sort_keys=True) != json.dumps(asdict(request), sort_keys=True):
                     raise ValueError('work ID reused with different payload')
-                return WorkReceipt(request.id, old[1], old[2], old[3])
+                return self._work_receipt(request.id, old[1], old[2], old[3], old[4])
             if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, request.id)).fetchone():
                 raise ValueError('work ID reused for a command')
             site = conn.execute('SELECT authorized_actor, available FROM work_sites WHERE run_id = %s AND location = %s',
@@ -246,17 +282,17 @@ class PostgresStore:
             conn.execute('INSERT INTO work_jobs VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
                          (run_id, request.id, Jsonb(asdict(request)), status, reason, location, due,
                           None if reason else request.quantity))
-            return WorkReceipt(request.id, status, reason, due)
+            return self._work_receipt(request.id, status, reason, due, None if reason else request.quantity)
 
     def work_receipt(self, run_id: str, job_id: str) -> WorkReceipt:
         _text(run_id, 'run ID')
         _text(job_id, 'work ID')
         with psycopg.connect(self.dsn) as conn:
-            row = conn.execute('SELECT status, reason, due_minute FROM work_jobs WHERE run_id = %s AND job_id = %s',
+            row = conn.execute('SELECT status, reason, due_minute, quantity FROM work_jobs WHERE run_id = %s AND job_id = %s',
                                (run_id, job_id)).fetchone()
             if row is None:
                 raise KeyError('unknown work job')
-            return WorkReceipt(job_id, *row)
+            return self._work_receipt(job_id, *row)
 
     def cancel_work(self, run_id: str, job_id: str) -> WorkReceipt:
         """Operator cancellation; repeated cancellation cannot restore supply twice."""
@@ -275,8 +311,8 @@ class PostgresStore:
                              (run_id, job_id))
                 self._event(world, 'work_cancelled', job_id, location=row[3], quantity=row[4])
                 self._save(conn, run_id, world)
-                return WorkReceipt(job_id, 'cancelled', 'operator cancelled', row[2])
-            return WorkReceipt(job_id, row[0], row[1], row[2])
+                return self._work_receipt(job_id, 'cancelled', 'operator cancelled', row[2], row[4])
+            return self._work_receipt(job_id, row[0], row[1], row[2], row[4])
 
     def advance(self, run_id: str, minutes: int) -> None:
         _text(run_id, 'run ID')

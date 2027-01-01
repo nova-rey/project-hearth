@@ -14,4 +14,20 @@ uv run --frozen python -m hearth.cli
 
 Without `HEARTH_TEST_DSN`, database integration tests explicitly report skipped. To run them, point `HEARTH_TEST_DSN` to a **disposable database** whose user can create and drop test schemas, e.g. `export HEARTH_TEST_DSN='postgresql://hearth:password@localhost/hearth_test'`, then run the test command above. Tests create and remove uniquely named schemas; never use a database containing valued data. CI supplies PostgreSQL and runs the integration suite.
 
-The sample CLI uses in-memory state. `hearth.postgres.PostgresStore` separately persists a run, basic clock, receipts, events and headless actions transactionally; it does not yet implement scenario loading, timed work, a durable scheduler or the full M1 gate. No game effect is claimed. Do not use prototype state for consequential work.
+The sample CLI uses in-memory state. `hearth.postgres.PostgresStore` persists scenarios, clock, receipts, finite timed work and events transactionally. A fixed two-day fixture is available; durable policy scheduling and the full M1 gate remain incomplete. No game effect is claimed. Do not use prototype state for consequential work.
+
+## Operator commands (disposable database)
+
+Set `HEARTH_DSN` to a PostgreSQL connection string for a disposable database. Keep credentials out of shell history and logs. For example, with a separately configured local database:
+
+```sh
+uv run --frozen python -m hearth.cli --operation two-day --run experiment-1 --scenario scenarios/single_agent.json > run-export.json
+uv run --frozen python -m hearth.cli --operation inspect --run experiment-1
+uv run --frozen python -m hearth.cli --operation export --run experiment-1
+uv run --frozen python -m hearth.cli --operation init --run experiment-2 --scenario scenarios/single_agent.json
+uv run --frozen python -m hearth.cli --operation resume --run experiment-2
+uv run --frozen python -m hearth.cli --operation step --run experiment-2 --minutes 60
+uv run --frozen python -m hearth.cli --operation pause --run experiment-2
+```
+
+The fixed two-day policy is scripted, not autonomous. It leaves the run paused and exports operator-visible state, ordered events, receipts, work jobs and provenance. Scenario rules define the finite work source and the game-time need interval. The command creates a new run and cannot yet resume the policy after a crash; inspect the existing run instead of blindly rerunning it. Operator `step` is not idempotently keyed and must not be retried after an uncertain outcome. These limits prevent claiming the M1 recovery gate.

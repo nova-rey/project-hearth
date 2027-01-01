@@ -6,11 +6,11 @@
 | CORE-002 | PARTIAL: negative initial food rejected; currency and overflow mutations unimplemented. |
 | CORE-003 | PARTIAL: unreachable move rejected; agent privacy not implemented. |
 | CORE-004 | PARTIAL: unsupported capability rejected by code; capability versions missing. |
-| CORE-005 | PARTIAL: pause blocks advance; PostgreSQL pause/clock survive reconnect in `test_restart_replay_and_pause`; full checkpoint restoration missing. |
+| CORE-005 | PARTIAL: pause blocks advance and survives separate-process restart in `tests/integration/test_two_day.py`; full checkpoint/branch restoration missing. |
 | CORE-006, CORE-007 | PARTIAL: finite timed work, once-only completion and cancellation tested against PostgreSQL in `tests/integration/test_work.py`; broader failure and native execution unimplemented. |
 | CORE-008 | PARTIAL: real concurrent duplicate delivery, payload mismatch, receipt reuse and atomic rollback in `tests/integration/test_postgres.py`. No physical command/recovery proof. |
 | CORE-009 | PARTIAL: real concurrent distinct stale-revision commands: one succeeds and one rejects; broader action coverage missing. |
-| SCH-001 | PARTIAL: no model implementation exists; no durable scheduler. |
+| SCH-001 | PARTIAL: fixed two-day execution calls no model; timed jobs persist, but a durable multi-step policy scheduler is not implemented. |
 | SCH-002–008, PRIV-001–005, MEM-001–003, ECON-001–008, SKILL-001–002, SOC-001–002, PET-001–003, API-001–003, REC-001–005, MODEL-001–003, LOAD-001–002 | NOT IMPLEMENTED / NOT RUN. |
 | LIVE-001–005 | NOT RUN: no authorized game environment or bridge. |
 

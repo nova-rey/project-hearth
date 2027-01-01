@@ -2,8 +2,18 @@
   "version": 1,
   "scenario_id": "single_agent_v1",
   "seed": 13539,
-  "clock": {"minute": 360, "paused": true},
-  "locations": {"cottage": ["field"], "field": ["cottage"]},
+  "clock": {
+    "minute": 360,
+    "paused": true
+  },
+  "locations": {
+    "cottage": [
+      "field"
+    ],
+    "field": [
+      "cottage"
+    ]
+  },
   "agent": {
     "key": "tessa",
     "name": "Tessa",
@@ -12,5 +22,12 @@
     "food": 3,
     "hunger": 1,
     "fatigue": 0
+  },
+  "rules": {
+    "needs_interval": 360,
+    "work_site": "field",
+    "work_supply": 4,
+    "work_yield": 2,
+    "work_duration": 60
   }
 }
