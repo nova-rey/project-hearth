@@ -37,7 +37,7 @@ class ScenarioReplayTests(unittest.TestCase):
         self.store.create_scenario_run('run-b', load_scenario(FIXTURE))
         provenance = self.store.scenario_provenance('run-a')
         self.assertEqual(provenance['scenario_id'], 'single_agent_v1')
-        self.assertEqual(provenance['version'], 1)
+        self.assertEqual(provenance['version'], 2)
         self.assertEqual(provenance['seed'], 13539)
         self.assertEqual(provenance['sha256'], hashlib.sha256(provenance['canonical_json'].encode()).hexdigest())
         command = None

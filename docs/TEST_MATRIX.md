@@ -2,7 +2,7 @@
 
 | ID | Evidence / state |
 | --- | --- |
-| CORE-001 | PARTIAL: versioned scenario, deterministic identity and persisted canonical snapshot/hash tested in `tests/integration/test_scenario_replay.py`; full scenario schema and multi-agent references missing. |
+| CORE-001 | PARTIAL: versioned scenario, deterministic identity, persisted canonical snapshot/hash and v1-to-v2 compatibility tested in `tests/integration/test_scenario_replay.py` and `test_scenario_versions.py`; full multi-agent references remain missing. |
 | CORE-002 | PARTIAL: bounded initial food and currency, including negative/boolean/overflow rejection; currency transfers are unimplemented. |
 | CORE-003 | PARTIAL: unreachable move rejected; agent privacy not implemented. |
 | CORE-004 | PARTIAL: versioned command/work/clock capabilities reject unknown versions and preserve legacy version-1 retries; model-facing registry/agent authorization is not implemented. |

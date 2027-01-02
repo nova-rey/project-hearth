@@ -17,6 +17,8 @@ POLICY_VERSION = 'two_day_v1'
 def compile_policy(scenario) -> list[dict]:
     home = scenario.world.agent.location
     site = scenario.work_site
+    if site is None:
+        raise ValueError('two-day policy requires explicit work rules')
     if site not in scenario.world.locations[home] or home not in scenario.world.locations[site]:
         raise ValueError('two-day policy needs a round-trip work site')
     if scenario.work_supply < 2 * scenario.work_yield:

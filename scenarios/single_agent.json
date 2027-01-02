@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "scenario_id": "single_agent_v1",
   "seed": 13539,
   "clock": {

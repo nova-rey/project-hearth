@@ -59,7 +59,7 @@ class World:
     minute: int = 0
     paused: bool = True
     revision: int = 0
-    needs_interval: int = 360
+    needs_interval: int | None = None
     receipts: dict[str, tuple[Command, Receipt]] = field(default_factory=dict)
     events: list[dict] = field(default_factory=list)
 
@@ -91,7 +91,7 @@ class World:
             raise ValueError('invalid revision')
         if type(self.paused) is not bool:
             raise ValueError('invalid pause flag')
-        if type(self.needs_interval) is not int or not 1 <= self.needs_interval <= MAX_CLOCK:
+        if self.needs_interval is not None and (type(self.needs_interval) is not int or not 1 <= self.needs_interval <= MAX_CLOCK):
             raise ValueError('invalid needs interval')
 
     def _revision_available(self) -> None:
@@ -119,7 +119,7 @@ class World:
         old_minute = self.minute
         self.minute += minutes
         # Needs are evaluated at scenario-configured game-time boundaries.
-        intervals = self.minute // self.needs_interval - old_minute // self.needs_interval
+        intervals = 0 if self.needs_interval is None else self.minute // self.needs_interval - old_minute // self.needs_interval
         old_hunger, old_fatigue = self.agent.hunger, self.agent.fatigue
         self.agent.hunger = min(MAX_AMOUNT, self.agent.hunger + intervals)
         self.agent.fatigue = min(MAX_AMOUNT, self.agent.fatigue + intervals)

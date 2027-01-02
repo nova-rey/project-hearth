@@ -25,7 +25,8 @@ class PostgresStore:
                     (2, '002_timed_work.sql', 'e66f0d4022851e1024ae044f00bf8316e6cd001b447505126067c6570a9292e2'),
                     (3, '003_scenario_provenance.sql', '98524b10ac122a72d811799078bd05840efc3996b19237f0f58ea07471e94779'),
                     (4, '004_clock_steps.sql', 'a7ee07b70973eb2f107deb3e639b9be0a25a2f63c86039d525a94aa022fd70fb'),
-                    (5, '005_policy_progress.sql', '6dafa41b8f8381e73c7d28e055d857f6cce7d3873559c1a60018eeb0251f63f3'))
+                    (5, '005_policy_progress.sql', '6dafa41b8f8381e73c7d28e055d857f6cce7d3873559c1a60018eeb0251f63f3'),
+                    (6, '006_scenario_v2.sql', 'aaea25db540560124882042150c77d6776f967a1ad167d0ef4621d509b76d53c'))
         migration_sql = []
         for version, name, expected in manifest:
             content = files('hearth').joinpath('migrations', name).read_bytes()
@@ -72,7 +73,7 @@ class PostgresStore:
         return World(Agent(**state['agent']),
                      {key: tuple(value) for key, value in state['locations'].items()},
                      minute=state['minute'], paused=state['paused'], revision=revision,
-                     needs_interval=state.get('needs_interval', 360))
+                     needs_interval=state.get('needs_interval'))
 
     @staticmethod
     def _insert_run(conn, run_id: str, world: World, work_sites: dict[str, tuple[str, int]] | None) -> None:
@@ -110,8 +111,8 @@ class PostgresStore:
         if verified != scenario:
             raise ValueError('scenario snapshot and initial state differ')
         digest = hashlib.sha256(scenario.canonical_json.encode('utf-8')).hexdigest()
-        self._insert_run(conn, run_id, scenario.world,
-                         {scenario.work_site: (scenario.identity.id, scenario.work_supply)})
+        sites = {} if scenario.work_site is None else {scenario.work_site: (scenario.identity.id, scenario.work_supply)}
+        self._insert_run(conn, run_id, scenario.world, sites)
         conn.execute('INSERT INTO run_scenarios VALUES (%s,%s,%s,%s,%s,%s)',
                      (run_id, scenario.scenario_id, scenario.version, scenario.seed,
                       scenario.canonical_json, digest))

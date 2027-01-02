@@ -60,8 +60,8 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError): store.start_work('run', WorkRequest('j', 'a', 0, 0, 1))
 
     def test_needs_progress_with_game_time_not_paused_or_step_size(self):
-        left = World(Agent('a', 'home', 1), {'home': ()}, paused=False)
-        right = World(Agent('a', 'home', 1), {'home': ()}, paused=False)
+        left = World(Agent('a', 'home', 1), {'home': ()}, paused=False, needs_interval=360)
+        right = World(Agent('a', 'home', 1), {'home': ()}, paused=False, needs_interval=360)
         left.advance(720)
         for _ in range(12): right.advance(60)
         self.assertEqual((left.agent.hunger, left.agent.fatigue), (2, 2))
