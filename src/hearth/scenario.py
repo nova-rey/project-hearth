@@ -93,7 +93,9 @@ def parse_scenario(data: dict) -> Scenario:
     if not work_yield or not work_duration:
         raise ValueError('invalid work rule')
     agent = data['agent']
-    _keys(agent, ('key', 'name', 'biography', 'location', 'food', 'hunger', 'fatigue'), 'agent')
+    required = {'key', 'name', 'biography', 'location', 'food', 'hunger', 'fatigue'}
+    if not isinstance(agent, dict) or set(agent) not in (required, required | {'currency'}):
+        raise ValueError('invalid agent fields')
     key = _text(agent['key'], 'agent key')
     name = _text(agent['name'], 'agent name')
     biography = _text(agent['biography'], 'biography')
@@ -101,10 +103,11 @@ def parse_scenario(data: dict) -> Scenario:
     food = _integer(agent['food'], 'food')
     hunger = _integer(agent['hunger'], 'hunger')
     fatigue = _integer(agent['fatigue'], 'fatigue')
+    currency = _integer(agent.get('currency', 0), 'currency')
     # JSON encoding avoids ambiguities when IDs contain separators.
     identity_name = json.dumps([scenario_id, seed, key], ensure_ascii=True, separators=(',', ':'))
     identity = Identity(str(uuid5(NAMESPACE_URL, 'project-hearth:' + identity_name)), key, name, biography)
-    world = World(Agent(identity.id, location, food, hunger, fatigue),
+    world = World(Agent(identity.id, location, food, hunger, fatigue, currency),
                   {key: tuple(edges) for key, edges in locations.items()}, minute=minute, paused=clock['paused'], needs_interval=needs_interval)
     canonical = json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(',', ':'))
     return Scenario(1, canonical, scenario_id, seed, work_site, work_supply, work_yield, work_duration, identity, world)

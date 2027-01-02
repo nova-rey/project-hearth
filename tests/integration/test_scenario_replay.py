@@ -1,5 +1,7 @@
 """Scenario-to-database replay across run boundaries."""
 import hashlib
+import json
+import tempfile
 from pathlib import Path
 import unittest
 import uuid
@@ -64,3 +66,16 @@ class ScenarioReplayTests(unittest.TestCase):
             conn.execute("UPDATE run_scenarios SET canonical_json = '{}' WHERE run_id = 'run'")
         with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
             self.store.scenario_provenance('run')
+
+    def test_legacy_scenario_and_snapshot_default_currency_to_zero(self):
+        data = json.loads(FIXTURE.read_text())
+        del data['agent']['currency']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'old.json'
+            path.write_text(json.dumps(data))
+            scenario = load_scenario(path)
+        self.store.create_scenario_run('legacy', scenario)
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("UPDATE runs SET state = jsonb_set(state, '{agent}', (state->'agent') - 'currency') WHERE run_id = 'legacy'")
+        self.assertEqual(self.store.execute('legacy', Command('rest', scenario.identity.id, 0, 'rest')).status, 'succeeded')
+        self.assertEqual(self.store.inspect('legacy')['state']['agent']['currency'], 0)

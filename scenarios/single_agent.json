@@ -21,7 +21,8 @@
     "location": "cottage",
     "food": 3,
     "hunger": 1,
-    "fatigue": 0
+    "fatigue": 0,
+    "currency": 20
   },
   "rules": {
     "needs_interval": 360,

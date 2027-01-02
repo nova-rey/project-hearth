@@ -41,6 +41,7 @@ class TwoDayTests(unittest.TestCase):
         self.assertEqual(a['state']['minute'], 360 + 2 * 1440)
         self.assertTrue(a['state']['paused'])
         self.assertEqual(a['state']['agent']['location'], 'cottage')
+        self.assertEqual(a['state']['agent']['currency'], 20)
         self.assertEqual((a['state']['agent']['food'], a['work_sites'][0]['available']), (5, 0))
         self.assertEqual((a['state']['agent']['hunger'], a['state']['agent']['fatigue']), (7, 7))
         self.assertEqual([job['status'] for job in a['work_jobs']], ['completed', 'completed'])

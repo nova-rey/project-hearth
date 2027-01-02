@@ -86,3 +86,11 @@ class PostgresTests(unittest.TestCase):
         with psycopg.connect(self.dsn) as conn:
             conn.execute('DROP TRIGGER fail_receipt ON receipts')
         self.assertEqual(self.store.execute('run', Command('c', 'a', 0, 'consume')).status, 'succeeded')
+
+    def test_legacy_command_retry_defaults_to_version_one(self):
+        command = Command('legacy', 'a', 0, 'consume')
+        original = self.store.execute('run', command)
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("UPDATE receipts SET command = command - 'version' WHERE run_id = 'run' AND command_id = 'legacy'")
+        self.assertEqual(self.store.execute('run', command), original)
+        self.assertEqual(self.store.inspect('run')['state']['agent']['food'], 0)

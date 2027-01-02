@@ -9,7 +9,7 @@ from hearth.scenario import load_scenario
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Run or inspect the headless prototype')
-    parser.add_argument('--operation', choices=('demo', 'init', 'inspect', 'export', 'pause', 'resume', 'step', 'two-day', 'policy-init', 'policy-status', 'policy-step', 'policy-run'), default='demo')
+    parser.add_argument('--operation', choices=('demo', 'capabilities', 'init', 'inspect', 'export', 'pause', 'resume', 'step', 'two-day', 'policy-init', 'policy-status', 'policy-step', 'policy-run'), default='demo')
     parser.add_argument('--scenario', help='version 1 JSON scenario file')
     parser.add_argument('--run', help='new or existing run ID')
     parser.add_argument('--minutes', type=int, help='game minutes for step')
@@ -17,7 +17,10 @@ def main() -> None:
     parser.add_argument('--step-id', help='stable idempotency key for step')
     parser.add_argument('--expected-revision', type=int, help='observed revision for step')
     args = parser.parse_args()
-    if args.operation == 'demo':
+    if args.operation == 'capabilities':
+        from hearth.capabilities import CAPABILITIES
+        result = [asdict(item) for item in CAPABILITIES.values()]
+    elif args.operation == 'demo':
         world = load_scenario(args.scenario).world if args.scenario else World(
             Agent('tessa', 'home', 1, hunger=1), {'home': ('field',), 'field': ('home',)})
         world.set_paused(False)

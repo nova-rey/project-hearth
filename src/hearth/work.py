@@ -9,6 +9,7 @@ class WorkRequest:
     expected_revision: int
     duration: int
     quantity: int
+    version: int = 1
 
 @dataclass(frozen=True)
 class WorkReceipt:

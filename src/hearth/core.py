@@ -3,6 +3,8 @@ from dataclasses import asdict, dataclass, field
 import json
 from typing import Literal
 
+from hearth.capabilities import resolve_capability
+
 MAX_AMOUNT = 1_000_000
 MAX_CLOCK = 2**63 - 1
 
@@ -21,6 +23,8 @@ def validate_command(command: 'Command') -> None:
     _text(command.target, 'target', empty=True)
     if type(command.expected_revision) is not int or not 0 <= command.expected_revision <= MAX_CLOCK:
         raise ValueError('invalid revision')
+    if type(command.version) is not int or not 1 <= command.version <= MAX_CLOCK:
+        raise ValueError('invalid capability version')
 
 @dataclass(frozen=True)
 class Command:
@@ -29,6 +33,7 @@ class Command:
     expected_revision: int
     capability: str
     target: str = ""
+    version: int = 1
 
 @dataclass(frozen=True)
 class Receipt:
@@ -45,6 +50,7 @@ class Agent:
     food: int
     hunger: int = 0
     fatigue: int = 0
+    currency: int = 0
 
 @dataclass
 class World:
@@ -76,7 +82,7 @@ class World:
                 raise ValueError('duplicate adjacent location')
         if self.agent.location not in self.locations:
             raise ValueError('invalid initial location')
-        for value in (self.agent.food, self.agent.hunger, self.agent.fatigue):
+        for value in (self.agent.food, self.agent.hunger, self.agent.fatigue, self.agent.currency):
             if type(value) is not int or not 0 <= value <= MAX_AMOUNT:
                 raise ValueError('invalid resources or needs')
         if type(self.minute) is not int or not 0 <= self.minute <= MAX_CLOCK:
@@ -137,6 +143,8 @@ class World:
             reason = "unknown actor"
         elif type(command.expected_revision) is not int or command.expected_revision != self.revision:
             reason = "stale revision"
+        elif resolve_capability(command.capability, command.version, 'command') is None:
+            reason = 'unsupported capability or version'
         elif command.capability == "move":
             if command.target not in self.locations[self.agent.location]:
                 reason = "unreachable destination"
@@ -159,7 +167,7 @@ class World:
                        for key in before if before[key] != after[key]}
             self.revision += 1
             self.events.append({"type": command.capability, "command_id": command.id,
-                                "minute": self.minute, "revision": self.revision, "effects": effects})
+                                "minute": self.minute, "revision": self.revision, "capability_version": command.version, "effects": effects})
         receipt = Receipt(command.id, "rejected" if reason else "succeeded", reason, self.revision, effects)
         self.receipts[command.id] = (command, receipt)
         return receipt

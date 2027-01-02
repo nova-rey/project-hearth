@@ -66,3 +66,13 @@ class ClockStepTests(unittest.TestCase):
         paused = self.store.advance_once('run', 'paused', 3, 60)
         self.assertEqual(paused['reason'], 'clock paused')
         self.assertEqual(self.store.inspect('run')['state']['minute'], 0)
+
+    def test_unknown_version_and_legacy_wait_retry(self):
+        unsupported = self.store.advance_once('run', 'bad-version', 2, 60, version=2)
+        self.assertEqual(unsupported['reason'], 'unsupported capability version')
+        self.assertEqual(self.store.inspect('run')['state']['minute'], 0)
+        receipt = self.store.advance_once('run', 'legacy', 2, 60)
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("UPDATE clock_steps SET request = request - 'version' WHERE run_id = 'run' AND step_id = 'legacy'")
+        self.assertEqual(self.store.advance_once('run', 'legacy', 2, 60), receipt)
+        self.assertEqual(self.store.inspect('run')['state']['minute'], 60)

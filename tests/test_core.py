@@ -1,5 +1,6 @@
 import unittest
 from hearth.core import Agent, Command, World, MAX_CLOCK
+from hearth.capabilities import CAPABILITIES, resolve_capability
 from hearth.postgres import PostgresStore
 from hearth.work import WorkRequest
 
@@ -68,5 +69,25 @@ class CoreTests(unittest.TestCase):
         right.set_paused(True)
         with self.assertRaises(ValueError): right.advance(360)
         self.assertEqual((right.agent.hunger, right.agent.fatigue), (2, 2))
+
+    def test_versioned_capabilities_reject_unknown_version(self):
+        bad = self.world.execute(Command('unknown-version', 'a', 0, 'consume', version=2))
+        self.assertEqual(bad.status, 'rejected')
+        self.assertEqual(self.world.agent.food, 1)
+        self.assertEqual(self.world.revision, 0)
+        with self.assertRaises(ValueError):
+            self.world.execute(Command('bad-type', 'a', 0, 'rest', version=True))
+        with self.assertRaises(ValueError):
+            World(Agent('a', 'home', 1, currency=-1), {'home': ()})
+        with self.assertRaises(ValueError):
+            World(Agent('a', 'home', 1, currency=True), {'home': ()})
+
+    def test_capability_catalog_boundaries(self):
+        self.assertEqual(set(CAPABILITIES), {'move', 'consume', 'rest', 'wait', 'perform_work'})
+        self.assertEqual(resolve_capability('wait', 1, 'clock_step').version, 1)
+        self.assertIsNone(resolve_capability('wait', True, 'clock_step'))
+        self.assertIsNone(resolve_capability('wait', 2, 'clock_step'))
+        self.assertIsNone(resolve_capability('perform_work', 1, 'command'))
+        with self.assertRaises(TypeError): CAPABILITIES['new'] = CAPABILITIES['move']
 
 if __name__ == "__main__": unittest.main()
