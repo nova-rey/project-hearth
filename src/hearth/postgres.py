@@ -375,7 +375,6 @@ class PostgresStore:
             raise ValueError('invalid minutes')
         if type(expected_revision) is not int or not 0 <= expected_revision <= MAX_CLOCK:
             raise ValueError('invalid revision')
-        request = {'expected_revision': expected_revision, 'minutes': minutes}
         with psycopg.connect(self.dsn) as conn:
             return self._advance_once_in_tx(conn, run_id, step_id, expected_revision, minutes)
 

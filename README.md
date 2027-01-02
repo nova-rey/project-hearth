@@ -4,10 +4,11 @@ Research foundations for persistent independent agents in a rule-governed world,
 
 ## Development
 
-Requires Python 3.12, `uv` 0.9.26 and PostgreSQL 16 for integration tests. No game, GPU or model weights are needed.
+Requires Python 3.12.3, `uv` 0.9.26 and PostgreSQL 16 for integration tests. No game, GPU or model weights are needed.
 
 ```sh
 uv sync --frozen
+uv run --frozen ruff check src tests
 uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python -m hearth.cli
 ```
@@ -33,3 +34,5 @@ uv run --frozen python -m hearth.cli --operation pause --run experiment-2
 The fixed two-day policy is scripted, not autonomous. It leaves the run paused and exports operator-visible state, ordered events, receipts, work jobs and provenance. Scenario rules define the finite work source and the game-time need interval. The command creates a new run. If interrupted, use `--operation policy-status --run experiment-1` and then `--operation policy-run --run experiment-1` to resume its persisted policy; do not rerun the creation command. Operator `step` requires a stable `--step-id` and the originally observed revision. Repeating the same ID and payload returns the original receipt; a changed payload is rejected. The lower-level legacy unkeyed `advance` method remains and must not be retried after an uncertain outcome. The policy is advanced by an explicit operator command, not an independent background worker. Live-game reconciliation and checkpoint branching remain unimplemented.
 
 A policy may also be initialized without running it using `--operation policy-init --run experiment-3 --scenario scenarios/single_agent.json`. Inspect its cursor with `policy-status`, execute a specific cursor using `policy-step --step-index N`, or continue it with `policy-run`. A duplicate step index returns its recorded result. If an outside operation changes the run revision, the policy blocks and requires operator investigation; there is no automatic override.
+
+CI pins the Python patch release, uv version, selected action commits and PostgreSQL linux/amd64 image digest. Ruff currently enforces syntax-error and Pyflakes rules; broader style, typing and dependency-license coverage are still planned. The build backend and uv bootstrap versions are pinned, but their wheel hashes are not yet locked.
