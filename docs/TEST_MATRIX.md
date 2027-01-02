@@ -10,8 +10,9 @@
 | CORE-006, CORE-007 | PARTIAL: finite timed work, once-only completion and cancellation tested against PostgreSQL in `tests/integration/test_work.py`; broader failure and native execution unimplemented. |
 | CORE-008 | PARTIAL: real concurrent duplicate command/clock delivery, payload mismatch, receipt reuse and atomic rollback in `tests/integration/test_postgres.py` and `tests/integration/test_clock.py`. No physical command/recovery proof. |
 | CORE-009 | PARTIAL: real concurrent distinct stale-revision commands: one succeeds and one rejects; broader action coverage missing. |
-| SCH-001 | PARTIAL: fixed two-day execution calls no model; timed jobs persist, but a durable multi-step policy scheduler is not implemented. |
-| SCH-002–008, PRIV-001–005, MEM-001–003, ECON-001–008, SKILL-001–002, SOC-001–002, PET-001–003, API-001–003, REC-001–005, MODEL-001–003, LOAD-001–002 | NOT IMPLEMENTED / NOT RUN. |
+| SCH-001 | PARTIAL: fixed two-day execution calls no model; policy cursor and timed work persist, and explicit CLI commands drive due actions. No independent scheduler worker. |
+| SCH-002–008, PRIV-001–005, MEM-001–003, ECON-001–008, SKILL-001–002, SOC-001–002, PET-001–003, API-001–003, REC-001–003, REC-005, MODEL-001–003, LOAD-001–002 | NOT IMPLEMENTED / NOT RUN. |
+| REC-004 | PARTIAL: `tests/integration/test_policy.py` injects rollback at every fixed-policy boundary and kills a process inside a transaction, then resumes; native reservations and game reconciliation not implemented. |
 | LIVE-001–005 | NOT RUN: no authorized game environment or bridge. |
 
 No test proves Skyrim behavior. Property-based, fault-recovery beyond transaction rollback, and further migration and failure-injection cases remain pending; v1-to-v2 upgrade and concurrent migration are tested.
