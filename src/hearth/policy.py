@@ -111,14 +111,14 @@ class DurablePolicy:
             self.store._set_paused_in_tx(conn, run_id, step['value'])
             return {'status': 'succeeded', 'paused': step['value']}
         if kind == 'command':
-            receipt = self.store._execute_in_tx(conn, run_id, Command(step['id'], actor, revision, step['action'], step['target']))
+            receipt = self.store._execute_in_tx(conn, run_id, Command(step['id'], actor, revision, step['action'], step['target'], version=1))
             details = asdict(receipt)
             return {'status': 'succeeded' if receipt.status == 'succeeded' else 'blocked', 'reason': receipt.reason, 'receipt': details}
         if kind == 'work':
-            receipt = self.store._start_work_in_tx(conn, run_id, WorkRequest(step['id'], actor, revision, step['duration'], step['quantity']))
+            receipt = self.store._start_work_in_tx(conn, run_id, WorkRequest(step['id'], actor, revision, step['duration'], step['quantity'], version=1))
             return {'status': 'succeeded' if receipt.status == 'pending' else 'blocked', 'reason': receipt.reason, 'receipt': asdict(receipt)}
         if kind == 'clock':
-            receipt = self.store._advance_once_in_tx(conn, run_id, step['id'], revision, step['minutes'])
+            receipt = self.store._advance_once_in_tx(conn, run_id, step['id'], revision, step['minutes'], version=1)
             return {'status': 'succeeded' if receipt['status'] == 'succeeded' else 'blocked', 'reason': receipt['reason'], 'receipt': receipt}
         raise ValueError('unsupported policy step')
 
