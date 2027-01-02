@@ -2,6 +2,7 @@
 
 | ID | Evidence / state |
 | --- | --- |
+| PORT-001 | PARTIAL: immediate-command behavior compared between the process-local mock and real PostgreSQL in `tests/integration/test_adapter_contract.py`; timed work/clock and live-game contracts remain open. |
 | EVT-001 | PARTIAL: run-scoped IDs, ordered predecessor links, command/clock/work causation and legacy v6 backfill tested in `tests/integration/test_events.py`; timeline branching and physical receipts remain unimplemented. |
 | CORE-001 | PARTIAL: versioned scenario, deterministic identity, persisted canonical snapshot/hash and v1-to-v2 compatibility tested in `tests/integration/test_scenario_replay.py` and `test_scenario_versions.py`; full multi-agent references remain missing. |
 | CORE-002 | PARTIAL: bounded initial food and currency, including negative/boolean/overflow rejection; currency transfers are unimplemented. |
