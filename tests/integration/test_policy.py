@@ -54,7 +54,11 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(self.policy.step('run', index), first)
         actual = self.store.export_run('run')
         actual.pop('run_id'); baseline.pop('run_id')
-        self.assertEqual(actual, baseline)
+        def normalized(result):
+            value = dict(result)
+            value['events'] = [{k: v for k, v in event.items() if k not in ('run_id', 'event_id', 'previous_event_id', 'caused_by_event_id')} for event in result['events']]
+            return value
+        self.assertEqual(normalized(actual), normalized(baseline))
         self.assertEqual(actual['policy']['status'], 'completed')
         self.assertEqual(actual['state']['minute'], 3240)
 

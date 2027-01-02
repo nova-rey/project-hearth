@@ -49,7 +49,9 @@ class ScenarioReplayTests(unittest.TestCase):
             self.assertEqual(self.store.execute(run, command).status, 'succeeded')
         reopened = PostgresStore(self.dsn)
         self.assertEqual(reopened.inspect('run-a'), reopened.inspect('run-b'))
-        self.assertEqual(reopened.history('run-a'), reopened.history('run-b'))
+        def normalize(events):
+            return [{k: v for k, v in event.items() if k not in ('run_id', 'event_id', 'previous_event_id', 'caused_by_event_id')} for event in events]
+        self.assertEqual(normalize(reopened.history('run-a')), normalize(reopened.history('run-b')))
         self.assertEqual(reopened.execute('run-a', command).status, 'succeeded')
         self.assertEqual(len(reopened.history('run-a')), 3)
         self.assertEqual(reopened.inspect('run-b')['state']['agent']['location'], 'field')

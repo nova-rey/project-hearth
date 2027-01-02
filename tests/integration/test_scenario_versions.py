@@ -88,4 +88,4 @@ class ScenarioVersionTests(unittest.TestCase):
         self.store.create_scenario_run('new', self.scenario(version=2))
         self.assertEqual(self.store.scenario_provenance('new')['version'], 2)
         with psycopg.connect(self.dsn) as conn:
-            self.assertEqual(conn.execute('SELECT max(version) FROM schema_migrations').fetchone()[0], 6)
+            self.assertEqual(conn.execute('SELECT max(version) FROM schema_migrations').fetchone()[0], 7)
