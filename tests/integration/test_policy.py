@@ -8,11 +8,14 @@ import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from hearth.policy import DurablePolicy
+from hearth.core import Command
+from hearth.work import WorkRequest
 from hearth.postgres import PostgresStore
 from hearth.scenario import load_scenario
 from integration.test_postgres import DSN
@@ -150,3 +153,17 @@ class PolicyTests(unittest.TestCase):
         again = subprocess.run(command + ['--operation', 'policy-run', '--run', 'run'],
                                env=env, text=True, capture_output=True, check=True, timeout=15)
         self.assertEqual(json.loads(again.stdout), result)
+
+    def test_policy_v1_explicitly_selects_capability_versions(self):
+        with patch('hearth.policy.Command', wraps=Command) as commands, \
+             patch('hearth.policy.WorkRequest', wraps=WorkRequest) as work, \
+             patch.object(self.store, '_advance_once_in_tx', wraps=self.store._advance_once_in_tx) as clock:
+            for index in range(4):
+                self.policy.step('run', index)
+            self.assertEqual(commands.call_args.kwargs['version'], 1)
+            self.assertEqual(work.call_args.kwargs['version'], 1)
+            self.assertEqual(clock.call_args.kwargs['version'], 1)
+        events = self.store.history('run')
+        self.assertTrue(any(e.get('capability_version') == 1 and e['type'] == 'move' for e in events))
+        self.assertTrue(any(e.get('capability_version') == 1 and e['type'] == 'work_started' for e in events))
+        self.assertTrue(any(e.get('clock_capability_version') == 1 for e in events))
