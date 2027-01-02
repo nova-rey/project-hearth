@@ -37,7 +37,11 @@ class TwoDayTests(unittest.TestCase):
                                        '--scenario', str(FIXTURE)).stdout)
         a, b = run('first'), run('second')
         a.pop('run_id'); b.pop('run_id')
-        self.assertEqual(a, b)
+        def normalized(result):
+            value = dict(result)
+            value['events'] = [{k: v for k, v in event.items() if k not in ('run_id', 'event_id', 'previous_event_id', 'caused_by_event_id')} for event in result['events']]
+            return value
+        self.assertEqual(normalized(a), normalized(b))
         self.assertEqual(a['state']['minute'], 360 + 2 * 1440)
         self.assertTrue(a['state']['paused'])
         self.assertEqual(a['state']['agent']['location'], 'cottage')

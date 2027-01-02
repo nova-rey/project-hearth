@@ -26,7 +26,8 @@ class PostgresStore:
                     (3, '003_scenario_provenance.sql', '98524b10ac122a72d811799078bd05840efc3996b19237f0f58ea07471e94779'),
                     (4, '004_clock_steps.sql', 'a7ee07b70973eb2f107deb3e639b9be0a25a2f63c86039d525a94aa022fd70fb'),
                     (5, '005_policy_progress.sql', '6dafa41b8f8381e73c7d28e055d857f6cce7d3873559c1a60018eeb0251f63f3'),
-                    (6, '006_scenario_v2.sql', 'aaea25db540560124882042150c77d6776f967a1ad167d0ef4621d509b76d53c'))
+                    (6, '006_scenario_v2.sql', 'aaea25db540560124882042150c77d6776f967a1ad167d0ef4621d509b76d53c'),
+                    (7, '007_event_provenance.sql', 'cced4e2083303068c9ed17e20ddd01b1a823ed45fc9ba26a19d183eade2b7900'))
         migration_sql = []
         for version, name, expected in manifest:
             content = files('hearth').joinpath('migrations', name).read_bytes()
@@ -145,8 +146,37 @@ class PostgresStore:
         conn.execute('UPDATE runs SET state = %s, revision = %s WHERE run_id = %s',
                      (Jsonb(PostgresStore._snapshot(world)), world.revision, run_id))
         for event in world.events:
+            sequence = event['revision']
+            previous = None
+            if sequence > 1:
+                row = conn.execute("SELECT event->>'event_id' FROM events WHERE run_id = %s AND sequence = %s",
+                                   (run_id, sequence - 1)).fetchone()
+                previous = f'{run_id}#{sequence - 1}'
+                if row is None or row[0] != previous:
+                    raise RuntimeError('missing previous event or invalid event ID')
+            job_id = event.get('job_id')
+            caused_by = None
+            if job_id and event['type'] in ('work_completed', 'work_cancelled'):
+                row = conn.execute("""SELECT sequence, event->>'event_id' FROM events WHERE run_id = %s
+                    AND event->>'type' = 'work_started' AND event->>'job_id' = %s
+                    AND sequence < %s ORDER BY sequence DESC LIMIT 1""", (run_id, job_id, sequence)).fetchone()
+                if row is None or row[1] != f'{run_id}#{row[0]}':
+                    raise RuntimeError('missing work start event or invalid event ID')
+                caused_by = row[1]
+            if 'clock_step_id' in event:
+                cause = {'type': 'clock_step', 'id': event['clock_step_id']}
+            elif 'command_id' in event:
+                cause = {'type': 'command', 'id': event['command_id']}
+            elif job_id:
+                cause = {'type': 'work_job', 'id': job_id}
+            else:
+                cause = {'type': 'operator', 'id': None}
+            enriched = {**event, 'event_id': f'{run_id}#{sequence}', 'run_id': run_id,
+                        'sequence': sequence, 'previous_event_id': previous,
+                        'caused_by_event_id': caused_by, 'causation': cause,
+                        'correlation_id': job_id or event.get('command_id') or event.get('clock_step_id')}
             conn.execute('INSERT INTO events (run_id, sequence, event) VALUES (%s, %s, %s)',
-                         (run_id, event['revision'], Jsonb(event)))
+                         (run_id, sequence, Jsonb(enriched)))
 
     def inspect(self, run_id: str) -> dict:
         _text(run_id, 'run ID')

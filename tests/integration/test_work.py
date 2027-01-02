@@ -139,7 +139,7 @@ class WorkTests(unittest.TestCase):
             store.migrate()
             self.assertEqual(store.inspect('old')['state']['agent']['food'], 4)
             with psycopg.connect(dsn) as conn:
-                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,)])
+                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,)])
         finally:
             with psycopg.connect(DSN, autocommit=True) as conn:
                 conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(legacy)))
@@ -152,7 +152,7 @@ class WorkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'migrations').mkdir()
-            for name in ('001_initial.sql', '002_timed_work.sql', '003_scenario_provenance.sql', '004_clock_steps.sql', '005_policy_progress.sql', '006_scenario_v2.sql'):
+            for name in ('001_initial.sql', '002_timed_work.sql', '003_scenario_provenance.sql', '004_clock_steps.sql', '005_policy_progress.sql', '006_scenario_v2.sql', '007_event_provenance.sql'):
                 (root / 'migrations' / name).write_bytes(files('hearth').joinpath('migrations', name).read_bytes())
             (root / 'migrations/001_initial.sql').write_text('tampered')
             with patch('hearth.postgres.files', return_value=root):
@@ -161,7 +161,7 @@ class WorkTests(unittest.TestCase):
 
     def test_unknown_migration_version_rejected(self):
         with psycopg.connect(self.dsn) as conn:
-            conn.execute("INSERT INTO schema_migrations (version, checksum) VALUES (7, 'unknown')")
+            conn.execute("INSERT INTO schema_migrations (version, checksum) VALUES (8, 'unknown')")
         with self.assertRaisesRegex(RuntimeError, 'unsupported schema versions'):
             self.store.migrate()
 
@@ -180,7 +180,7 @@ class WorkTests(unittest.TestCase):
                 a.result(timeout=10)
                 b.result(timeout=10)
             with psycopg.connect(dsn) as conn:
-                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,)])
+                self.assertEqual(conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,)])
         finally:
             with psycopg.connect(DSN, autocommit=True) as conn:
                 conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(fresh)))
@@ -195,3 +195,13 @@ class WorkTests(unittest.TestCase):
             conn.execute("UPDATE work_jobs SET request = request - 'version' WHERE run_id = 'work' AND job_id = 'job'")
         self.assertEqual(self.store.start_work('work', request), receipt)
         self.assertEqual(self.supply(), 1)
+
+    def test_missing_work_start_evidence_stops_completion(self):
+        self.store.start_work('work', self.request())
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("UPDATE events SET event = jsonb_set(event, '{job_id}', to_jsonb('other'::text)) WHERE run_id = 'work' AND event->>'type' = 'work_started'")
+        before = self.store.inspect('work')
+        with self.assertRaisesRegex(RuntimeError, 'missing work start event'):
+            self.store.advance_once('work', 'step', before['revision'], 60)
+        self.assertEqual(self.store.inspect('work'), before)
+        self.assertEqual(self.store.work_receipt('work', 'job').status, 'pending')
