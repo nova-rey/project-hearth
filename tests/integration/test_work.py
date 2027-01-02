@@ -184,3 +184,14 @@ class WorkTests(unittest.TestCase):
         finally:
             with psycopg.connect(DSN, autocommit=True) as conn:
                 conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(fresh)))
+
+    def test_legacy_work_retry_and_unknown_version(self):
+        unsupported = WorkRequest('unsupported', 'a', 1, 60, 2, version=2)
+        self.assertEqual(self.store.start_work('work', unsupported).status, 'rejected')
+        self.assertEqual(self.supply(), 3)
+        request = self.request()
+        receipt = self.store.start_work('work', request)
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("UPDATE work_jobs SET request = request - 'version' WHERE run_id = 'work' AND job_id = 'job'")
+        self.assertEqual(self.store.start_work('work', request), receipt)
+        self.assertEqual(self.supply(), 1)

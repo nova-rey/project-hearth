@@ -3,9 +3,9 @@
 | ID | Evidence / state |
 | --- | --- |
 | CORE-001 | PARTIAL: versioned scenario, deterministic identity and persisted canonical snapshot/hash tested in `tests/integration/test_scenario_replay.py`; full scenario schema and multi-agent references missing. |
-| CORE-002 | PARTIAL: negative initial food rejected; currency and overflow mutations unimplemented. |
+| CORE-002 | PARTIAL: bounded initial food and currency, including negative/boolean/overflow rejection; currency transfers are unimplemented. |
 | CORE-003 | PARTIAL: unreachable move rejected; agent privacy not implemented. |
-| CORE-004 | PARTIAL: unsupported capability rejected by code; capability versions missing. |
+| CORE-004 | PARTIAL: versioned command/work/clock capabilities reject unknown versions and preserve legacy version-1 retries; model-facing registry/agent authorization is not implemented. |
 | CORE-005 | PARTIAL: pause blocks advance and survives separate-process restart in `tests/integration/test_two_day.py`; full checkpoint/branch restoration missing. |
 | CORE-006, CORE-007 | PARTIAL: finite timed work, once-only completion and cancellation tested against PostgreSQL in `tests/integration/test_work.py`; broader failure and native execution unimplemented. |
 | CORE-008 | PARTIAL: real concurrent duplicate command/clock delivery, payload mismatch, receipt reuse and atomic rollback in `tests/integration/test_postgres.py` and `tests/integration/test_clock.py`. No physical command/recovery proof. |

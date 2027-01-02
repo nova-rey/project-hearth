@@ -9,6 +9,7 @@ Requires Python 3.12.3, `uv` 0.9.26 and PostgreSQL 16 for integration tests. No 
 ```sh
 uv sync --frozen
 uv run --frozen ruff check src tests
+uv run --frozen python -m hearth.cli --operation capabilities
 uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python -m hearth.cli
 ```
@@ -36,3 +37,5 @@ The fixed two-day policy is scripted, not autonomous. It leaves the run paused a
 A policy may also be initialized without running it using `--operation policy-init --run experiment-3 --scenario scenarios/single_agent.json`. Inspect its cursor with `policy-status`, execute a specific cursor using `policy-step --step-index N`, or continue it with `policy-run`. A duplicate step index returns its recorded result. If an outside operation changes the run revision, the policy blocks and requires operator investigation; there is no automatic override.
 
 CI pins the Python patch release, uv version, selected action commits and PostgreSQL linux/amd64 image digest. Ruff currently enforces syntax-error and Pyflakes rules; broader style, typing and dependency-license coverage are still planned. The build backend and uv bootstrap versions are pinned, but their wheel hashes are not yet locked.
+
+The capability catalog lists version-1 movement, consumption, rest, wait (keyed game-clock step) and timed work. Initial currency is a bounded integer and is not yet spendable; no trade or ownership semantics are implemented. Older actor snapshots without currency default to zero. The catalog is headless and does not establish any live Skyrim capability.

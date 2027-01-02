@@ -47,3 +47,18 @@ class ScenarioTests(unittest.TestCase):
             path = Path(directory) / 'scenario.json'
             path.write_text('{"version":1,"version":1}')
             with self.assertRaises(ValueError): load_scenario(path)
+
+class CurrencyScenarioTests(unittest.TestCase):
+    def test_currency_defaults_and_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scenario.json'
+            data = json.loads(FIXTURE.read_text())
+            self.assertEqual(data['agent']['currency'], 20)
+            del data['agent']['currency']
+            path.write_text(json.dumps(data))
+            self.assertEqual(load_scenario(path).world.agent.currency, 0)
+            for invalid in (True, -1, 1_000_001):
+                data['agent']['currency'] = invalid
+                path.write_text(json.dumps(data))
+                with self.subTest(value=invalid), self.assertRaises(ValueError):
+                    load_scenario(path)

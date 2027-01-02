@@ -12,6 +12,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from hearth.core import Agent, Command, MAX_AMOUNT, MAX_CLOCK, Receipt, World, _text, validate_command
+from hearth.capabilities import resolve_capability
 from hearth.work import WorkReceipt, WorkRequest
 
 class PostgresStore:
@@ -198,7 +199,8 @@ class PostgresStore:
         existing = conn.execute('SELECT command, receipt FROM receipts WHERE run_id = %s AND command_id = %s',
                                 (run_id, command.id)).fetchone()
         if existing is not None:
-            if json.dumps(existing[0], sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
+            stored = {'version': 1, **existing[0]}
+            if json.dumps(stored, sort_keys=True) != json.dumps(asdict(command), sort_keys=True):
                 raise ValueError('command ID reused with different payload')
             return Receipt(**existing[1])
         if conn.execute('SELECT 1 FROM clock_steps WHERE run_id = %s AND step_id = %s', (run_id, command.id)).fetchone():
@@ -257,6 +259,8 @@ class PostgresStore:
             raise ValueError('invalid duration')
         if type(request.quantity) is not int or not 1 <= request.quantity <= MAX_AMOUNT:
             raise ValueError('invalid quantity')
+        if type(request.version) is not int or not 1 <= request.version <= MAX_CLOCK:
+            raise ValueError('invalid capability version')
         with psycopg.connect(self.dsn) as conn:
             return self._start_work_in_tx(conn, run_id, request)
 
@@ -265,7 +269,8 @@ class PostgresStore:
         old = conn.execute('SELECT request, status, reason, due_minute, quantity FROM work_jobs WHERE run_id = %s AND job_id = %s',
                            (run_id, request.id)).fetchone()
         if old:
-            if json.dumps(old[0], sort_keys=True) != json.dumps(asdict(request), sort_keys=True):
+            stored = {'version': 1, **old[0]}
+            if json.dumps(stored, sort_keys=True) != json.dumps(asdict(request), sort_keys=True):
                 raise ValueError('work ID reused with different payload')
             return self._work_receipt(request.id, old[1], old[2], old[3], old[4])
         if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, request.id)).fetchone():
@@ -283,6 +288,8 @@ class PostgresStore:
             reason = 'invalid duration'
         elif type(request.quantity) is not int or not 1 <= request.quantity <= MAX_AMOUNT:
             reason = 'invalid quantity'
+        elif resolve_capability('perform_work', request.version, 'work_job') is None:
+            reason = 'unsupported capability version'
         elif world.minute + request.duration > 2**63 - 1:
             reason = 'clock overflow'
         elif world.paused:
@@ -301,7 +308,7 @@ class PostgresStore:
         if not reason:
             conn.execute('UPDATE work_sites SET available = available - %s WHERE run_id = %s AND location = %s',
                          (request.quantity, run_id, location))
-            self._event(world, 'work_started', request.id, location=location, quantity=request.quantity, due_minute=due)
+            self._event(world, 'work_started', request.id, location=location, quantity=request.quantity, due_minute=due, capability_version=request.version)
             self._save(conn, run_id, world)
         conn.execute('INSERT INTO work_jobs VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
                      (run_id, request.id, Jsonb(asdict(request)), status, reason, location, due,
@@ -338,7 +345,7 @@ class PostgresStore:
                 return self._work_receipt(job_id, 'cancelled', 'operator cancelled', row[2], row[4])
             return self._work_receipt(job_id, row[0], row[1], row[2], row[4])
 
-    def _advance_locked(self, conn, run_id: str, world: World, minutes: int, step_id: str | None = None) -> None:
+    def _advance_locked(self, conn, run_id: str, world: World, minutes: int, step_id: str | None = None, version: int = 1) -> None:
         if world.paused:
             raise ValueError('clock is paused')
         end = world.minute + minutes
@@ -356,6 +363,7 @@ class PostgresStore:
         if step_id is not None:
             for event in world.events:
                 event['clock_step_id'] = step_id
+                event['clock_capability_version'] = version
         self._save(conn, run_id, world)
 
     def advance(self, run_id: str, minutes: int) -> None:
@@ -367,7 +375,7 @@ class PostgresStore:
             world = self._load_locked(conn, run_id)
             self._advance_locked(conn, run_id, world, minutes)
 
-    def advance_once(self, run_id: str, step_id: str, expected_revision: int, minutes: int) -> dict:
+    def advance_once(self, run_id: str, step_id: str, expected_revision: int, minutes: int, version: int = 1) -> dict:
         """Commit one uniquely keyed game-time step and its receipt atomically."""
         _text(run_id, 'run ID')
         _text(step_id, 'clock step ID')
@@ -375,16 +383,18 @@ class PostgresStore:
             raise ValueError('invalid minutes')
         if type(expected_revision) is not int or not 0 <= expected_revision <= MAX_CLOCK:
             raise ValueError('invalid revision')
+        if type(version) is not int or not 1 <= version <= MAX_CLOCK:
+            raise ValueError('invalid capability version')
         with psycopg.connect(self.dsn) as conn:
-            return self._advance_once_in_tx(conn, run_id, step_id, expected_revision, minutes)
+            return self._advance_once_in_tx(conn, run_id, step_id, expected_revision, minutes, version)
 
-    def _advance_once_in_tx(self, conn, run_id: str, step_id: str, expected_revision: int, minutes: int):
-        request = {'expected_revision': expected_revision, 'minutes': minutes}
+    def _advance_once_in_tx(self, conn, run_id: str, step_id: str, expected_revision: int, minutes: int, version: int = 1):
+        request = {'expected_revision': expected_revision, 'minutes': minutes, 'version': version}
         world = self._load_locked(conn, run_id)
         old = conn.execute('SELECT request, receipt FROM clock_steps WHERE run_id = %s AND step_id = %s',
                            (run_id, step_id)).fetchone()
         if old:
-            if old[0] != request:
+            if {'version': 1, **old[0]} != request:
                 raise ValueError('clock step ID reused with different payload')
             return old[1]
         if conn.execute('SELECT 1 FROM receipts WHERE run_id = %s AND command_id = %s', (run_id, step_id)).fetchone():
@@ -394,16 +404,18 @@ class PostgresStore:
         reason = ''
         if expected_revision != world.revision:
             reason = 'stale revision'
+        elif resolve_capability('wait', version, 'clock_step') is None:
+            reason = 'unsupported capability version'
         elif world.paused:
             reason = 'clock paused'
         elif world.minute + minutes > MAX_CLOCK:
             reason = 'clock overflow'
         before = {'minute': world.minute, 'agent': asdict(world.agent)}
         if not reason:
-            self._advance_locked(conn, run_id, world, minutes, step_id)
+            self._advance_locked(conn, run_id, world, minutes, step_id, version)
         after = {'minute': world.minute, 'agent': asdict(world.agent)}
         receipt = {'step_id': step_id, 'status': 'rejected' if reason else 'succeeded',
-                   'reason': reason, 'revision': world.revision,
+                   'reason': reason, 'revision': world.revision, 'capability_version': version,
                    'effects': {} if reason else {'before': before, 'after': after}}
         conn.execute('INSERT INTO clock_steps VALUES (%s,%s,%s,%s)', (run_id, step_id, Jsonb(request), Jsonb(receipt)))
         return receipt
