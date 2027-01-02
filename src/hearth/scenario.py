@@ -19,7 +19,7 @@ class Scenario:
     canonical_json: str
     scenario_id: str
     seed: int
-    work_site: str
+    work_site: str | None
     work_supply: int
     work_yield: int
     work_duration: int
@@ -60,9 +60,13 @@ def load_scenario(path: str | Path) -> Scenario:
 
 
 def parse_scenario(data: dict) -> Scenario:
-    _keys(data, ('version', 'scenario_id', 'seed', 'clock', 'locations', 'agent', 'rules'), 'scenario')
-    if type(data['version']) is not int or data['version'] != 1:
+    required_fields = {'version', 'scenario_id', 'seed', 'clock', 'locations', 'agent'}
+    if not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] not in (1, 2):
         raise ValueError('unsupported scenario version')
+    version = data['version']
+    allowed = (required_fields, required_fields | {'rules'}) if version == 1 else (required_fields | {'rules'},)
+    if set(data) not in allowed:
+        raise ValueError('invalid scenario fields')
     scenario_id = _text(data['scenario_id'], 'scenario ID')
     seed = _integer(data['seed'], 'seed', 2**63 - 1)
     clock = data['clock']
@@ -70,11 +74,6 @@ def parse_scenario(data: dict) -> Scenario:
     minute = _integer(clock['minute'], 'minute', 2**63 - 1)
     if type(clock['paused']) is not bool:
         raise ValueError('invalid paused flag')
-    rules = data['rules']
-    _keys(rules, ('needs_interval', 'work_site', 'work_supply', 'work_yield', 'work_duration'), 'rules')
-    needs_interval = _integer(rules['needs_interval'], 'needs interval', 2**63 - 1)
-    if not needs_interval:
-        raise ValueError('invalid needs interval')
     locations = data['locations']
     if not isinstance(locations, dict) or not locations:
         raise ValueError('locations required')
@@ -84,14 +83,23 @@ def parse_scenario(data: dict) -> Scenario:
             raise ValueError('invalid location adjacency')
         if len(set(edges)) != len(edges):
             raise ValueError('duplicate adjacency')
-    work_site = _text(rules['work_site'], 'work site')
-    if work_site not in locations:
-        raise ValueError('unknown work site')
-    work_supply = _integer(rules['work_supply'], 'work supply')
-    work_yield = _integer(rules['work_yield'], 'work yield')
-    work_duration = _integer(rules['work_duration'], 'work duration', 1440)
-    if not work_yield or not work_duration:
-        raise ValueError('invalid work rule')
+    needs_interval = None
+    work_site = None
+    work_supply = work_yield = work_duration = 0
+    if 'rules' in data:
+        rules = data['rules']
+        _keys(rules, ('needs_interval', 'work_site', 'work_supply', 'work_yield', 'work_duration'), 'rules')
+        needs_interval = _integer(rules['needs_interval'], 'needs interval', 2**63 - 1)
+        if not needs_interval:
+            raise ValueError('invalid needs interval')
+        work_site = _text(rules['work_site'], 'work site')
+        if work_site not in locations:
+            raise ValueError('unknown work site')
+        work_supply = _integer(rules['work_supply'], 'work supply')
+        work_yield = _integer(rules['work_yield'], 'work yield')
+        work_duration = _integer(rules['work_duration'], 'work duration', 1440)
+        if not work_yield or not work_duration:
+            raise ValueError('invalid work rule')
     agent = data['agent']
     required = {'key', 'name', 'biography', 'location', 'food', 'hunger', 'fatigue'}
     if not isinstance(agent, dict) or set(agent) not in (required, required | {'currency'}):
@@ -110,4 +118,4 @@ def parse_scenario(data: dict) -> Scenario:
     world = World(Agent(identity.id, location, food, hunger, fatigue, currency),
                   {key: tuple(edges) for key, edges in locations.items()}, minute=minute, paused=clock['paused'], needs_interval=needs_interval)
     canonical = json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(',', ':'))
-    return Scenario(1, canonical, scenario_id, seed, work_site, work_supply, work_yield, work_duration, identity, world)
+    return Scenario(version, canonical, scenario_id, seed, work_site, work_supply, work_yield, work_duration, identity, world)

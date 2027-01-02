@@ -10,7 +10,7 @@ from hearth.scenario import load_scenario
 def main() -> None:
     parser = argparse.ArgumentParser(description='Run or inspect the headless prototype')
     parser.add_argument('--operation', choices=('demo', 'capabilities', 'init', 'inspect', 'export', 'pause', 'resume', 'step', 'two-day', 'policy-init', 'policy-status', 'policy-step', 'policy-run'), default='demo')
-    parser.add_argument('--scenario', help='version 1 JSON scenario file')
+    parser.add_argument('--scenario', help='versioned JSON scenario file')
     parser.add_argument('--run', help='new or existing run ID')
     parser.add_argument('--minutes', type=int, help='game minutes for step')
     parser.add_argument('--step-index', type=int, help='expected durable policy step index')
